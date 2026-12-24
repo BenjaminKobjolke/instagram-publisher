@@ -12,6 +12,7 @@ from pathlib import Path
 
 from instagram_publisher.app_logger import AppLogger
 from instagram_publisher.errors import AppError
+from instagram_publisher.models import PostKind
 from instagram_publisher.settings import DEFAULT_LOG_LEVEL, Settings
 from instagram_publisher.store import PostStore
 
@@ -47,7 +48,7 @@ def _stats(store: PostStore) -> int:
         if entry.totals is not None:
             views = "-" if entry.totals.views is None else str(entry.totals.views)
             line += f"  {views} views  {entry.totals.likes} likes  {entry.totals.replies} replies"
-            if entry.post.kind.value == "story":
+            if entry.post.kind is PostKind.STORY:
                 emojis = "".join(text for text in entry.reply_texts if _is_emoji_only(text))
                 if emojis:
                     line += f"  {emojis}"

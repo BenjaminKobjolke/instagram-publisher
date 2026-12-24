@@ -21,5 +21,5 @@ Instagram did not provide views; `0` is a known zero; `not synced yet` means no 
 collected. Story rows may include stored emoji-only replies. Private text replies are counted but
 never printed.
 
-The command exits with 0 on success, 1 for a configuration or database error, and 2 for invalid
-arguments.
+The command exits with 0 on success, 1 for a configuration or database error, 2 for invalid
+arguments, and 130 when interrupted.

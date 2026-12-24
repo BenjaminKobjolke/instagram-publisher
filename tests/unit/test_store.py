@@ -1,5 +1,6 @@
 import sqlite3
 from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -15,6 +16,7 @@ from tests.helpers import NOW, make_post
     [(PostKind.STORY, STORY_LIFETIME_SECONDS), (PostKind.POST, POST_TRACK_SECONDS)],
 )
 def test_live_posts_use_each_kind_cutoff_and_sort_together(store: PostStore, kind: PostKind, lifetime: int) -> None:
+    store.add_post(make_post("outside", kind=kind, posted_at=NOW - lifetime - 1))
     store.add_post(make_post("cutoff", kind=kind, posted_at=NOW - lifetime))
     store.add_post(make_post("inside", kind=kind, posted_at=NOW - lifetime + 1))
     store.add_post(make_post("other-account", account="other"))
@@ -25,6 +27,13 @@ def test_live_posts_keep_oldest_first_for_mixed_kinds(store: PostStore) -> None:
     store.add_post(make_post("later", kind=PostKind.POST, posted_at=NOW + 1))
     store.add_post(make_post("earlier", kind=PostKind.STORY, posted_at=NOW - 1))
     assert [post.media_id for post in store.live_posts("test", NOW + 100)] == ["earlier", "later"]
+
+
+def test_equal_timestamps_keep_insertion_order(store: PostStore) -> None:
+    store.add_post(make_post("ZZZ"))
+    store.add_post(make_post("AAA"))
+    assert [post.media_id for post in store.live_posts("test", NOW)] == ["ZZZ", "AAA"]
+    assert [entry.post.media_id for entry in store.stats()] == ["ZZZ", "AAA"]
 
 
 def test_posts_survive_reopening_and_restore_enum(tmp_path: Path) -> None:
@@ -77,6 +86,23 @@ def test_totals_reject_bad_dates_and_orphans(store: PostStore) -> None:
         store.save_totals("AAA", "2026-1-01", Totals(1, 2, 3))
     with pytest.raises(sqlite3.IntegrityError):
         store.save_totals("missing", "2026-01-01", Totals(1, 2, 3))
+
+
+def test_connection_closes_on_exit_and_on_failed_initialization(tmp_path: Path) -> None:
+    with PostStore(tmp_path / "exit.sqlite3") as opened:
+        pass
+    with pytest.raises(sqlite3.ProgrammingError):
+        opened.stats()
+
+    connection = MagicMock(spec=sqlite3.Connection)
+    connection.executescript.side_effect = sqlite3.DatabaseError("broken")
+    connection.execute.return_value.fetchall.return_value = []
+    with (
+        patch("instagram_publisher.store.sqlite3.connect", return_value=connection),
+        pytest.raises(sqlite3.DatabaseError),
+    ):
+        PostStore(tmp_path / "failed.sqlite3")
+    connection.close.assert_called_once_with()
 
 
 def test_legacy_schema_is_rejected_without_changing_data(tmp_path: Path) -> None:
