@@ -4,6 +4,8 @@ import json
 import logging
 import sys
 
+from instagram_publisher.constants import AIOGRAPI_LOGGERS
+
 
 class _JsonFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
@@ -23,6 +25,16 @@ class AppLogger:
         cls._logger.handlers = [handler]
         cls._logger.propagate = False
         cls._logger.setLevel(level)
+        # stderr must stay one JSON object per line, and below ERROR aiograpi prints whole response bodies.
+        for name in AIOGRAPI_LOGGERS:
+            logger = logging.getLogger(name)
+            logger.handlers = [handler]
+            logger.propagate = False
+            logger.setLevel(logging.ERROR)
+
+    @classmethod
+    def debug(cls, message: str, **context: object) -> None:
+        cls._logger.debug(message, extra={"context": context})
 
     @classmethod
     def info(cls, message: str, **context: object) -> None:

@@ -1,13 +1,15 @@
 import sqlite3
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, create_autospec, patch
 
 import pytest
 
 from instagram_publisher.cli import main
+from instagram_publisher.errors import InstagramError
+from instagram_publisher.instagram_client import InstagramClient
 from instagram_publisher.models import PostKind, Reply, Totals
 from instagram_publisher.store import PostStore
 from tests.helpers import make_post
@@ -30,15 +32,15 @@ def test_import_has_no_side_effects(tmp_path: Path) -> None:
     assert list(tmp_path.iterdir()) == []
 
 
-def test_help_lists_only_stats(capsys: pytest.CaptureFixture[str]) -> None:
+def test_help_lists_the_commands(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as error:
         main(["--help"])
     assert error.value.code == 0
-    assert "{stats}" in capsys.readouterr().out
+    assert "{stats,login}" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("argv", [[], ["nope"], ["publish"], ["login"], ["sync"], ["listen"], ["submit"]])
-def test_only_stats_command_is_available(argv: list[str]) -> None:
+@pytest.mark.parametrize("argv", [[], ["nope"], ["publish"], ["sync"], ["listen"], ["submit"]])
+def test_other_commands_are_not_available(argv: list[str]) -> None:
     with pytest.raises(SystemExit) as error:
         main(argv)
     assert error.value.code == 2
@@ -112,3 +114,46 @@ def test_interruption_closes_store() -> None:
     ):
         assert main(["stats"]) == 130
     closed.assert_called_once()
+
+
+@pytest.fixture
+def client() -> Iterator[MagicMock]:
+    """The client the CLI opens; nothing in these tests reaches Instagram."""
+    opened: MagicMock = create_autospec(InstagramClient, instance=True)
+    opened.__enter__.return_value = opened
+    opened.__exit__.return_value = None
+    opened.login.return_value = "test_user"
+    with patch("instagram_publisher.cli.InstagramClient", autospec=True, return_value=opened):
+        yield opened
+
+
+@pytest.mark.parametrize(("argv", "code"), [(["login"], ""), (["login", "--code", "012345"], "012345")])
+def test_login_passes_the_code_and_prints_the_user_name(
+    argv: list[str], code: str, client: MagicMock, db_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(argv) == 0
+    assert capsys.readouterr().out == "logged in as test_user\n"
+    assert client.login.call_args.args[0] == code
+    assert not db_path.exists()
+
+
+def test_login_failure_returns_one(client: MagicMock, capsys: pytest.CaptureFixture[str]) -> None:
+    client.login.side_effect = InstagramError("IG_PASSWORD is wrong")
+    assert main(["login"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "IG_PASSWORD is wrong" in captured.err
+
+
+def test_login_asks_for_a_challenge_code_on_the_terminal(client: MagicMock) -> None:
+    client.login.side_effect = lambda code, ask_code: ask_code("Code: ")
+    with patch("builtins.input", return_value=" 012345 ") as asked:
+        assert main(["login"]) == 0
+    asked.assert_called_once_with("Code: ")
+
+
+def test_login_without_a_terminal_returns_one(client: MagicMock, capsys: pytest.CaptureFixture[str]) -> None:
+    client.login.side_effect = lambda code, ask_code: ask_code("Code: ")
+    with patch("builtins.input", side_effect=EOFError):
+        assert main(["login"]) == 1
+    assert "No code was entered" in capsys.readouterr().err

@@ -1,4 +1,4 @@
-"""Local command line for recorded Instagram statistics."""
+"""Command line for the Instagram login and the recorded statistics."""
 
 import argparse
 import io
@@ -12,6 +12,7 @@ from pathlib import Path
 
 from instagram_publisher.app_logger import AppLogger
 from instagram_publisher.errors import AppError
+from instagram_publisher.instagram_client import InstagramClient
 from instagram_publisher.models import PostKind
 from instagram_publisher.settings import DEFAULT_LOG_LEVEL, Settings
 from instagram_publisher.store import PostStore
@@ -27,10 +28,17 @@ _EMOJI_CATEGORIES = {"So", "Sk", "Cf", "Mn", "Zs"}
 def create_argument_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="instagram-publisher",
-        description="Show locally recorded Instagram story and post statistics.",
+        description="Log in to Instagram and show locally recorded story and post statistics.",
     )
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("stats", help="print the latest recorded totals for each post")
+    login = commands.add_parser(
+        "login",
+        help="log in to Instagram and save the session; the only command that may ask for input",
+        description="Log in to Instagram and save the session. "
+        "This is the only command that prompts: it asks for a code when Instagram sends one.",
+    )
+    login.add_argument("--code", default="", help="two-factor authentication code")
     return parser
 
 
@@ -58,7 +66,22 @@ def _stats(store: PostStore) -> int:
     return EXIT_OK
 
 
+def _ask_code(prompt: str) -> str:
+    try:
+        return input(prompt).strip()
+    except EOFError:
+        raise AppError("No code was entered. Run the login command in a terminal") from None
+
+
+def _login(client: InstagramClient, code: str) -> int:
+    print(f"logged in as {client.login(code, _ask_code)}")
+    return EXIT_OK
+
+
 def _run(args: argparse.Namespace, settings: Settings) -> int:
+    if args.command == "login":
+        with InstagramClient(settings) as client:
+            return _login(client, args.code)
     with PostStore(settings.db_path) as store:
         if args.command == "stats":
             return _stats(store)
@@ -79,7 +102,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         AppLogger.error(str(error), kind=type(error).__name__)
         return EXIT_FAILED
     except KeyboardInterrupt:
-        AppLogger.warning("Interrupted while reading local statistics.")
+        AppLogger.warning("Interrupted.")
         return EXIT_INTERRUPTED
 
 

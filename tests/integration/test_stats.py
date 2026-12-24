@@ -9,9 +9,7 @@ from instagram_publisher.store import PostStore
 from tests.helpers import make_post
 
 
-def test_stats_reads_real_sqlite_records_without_service_credentials(
-    set_env: Callable[[], Path], capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_stats_reads_real_sqlite_records(set_env: Callable[[], Path], capsys: pytest.CaptureFixture[str]) -> None:
     path = set_env()
     with PostStore(path) as store:
         store.add_post(make_post("story", kind=PostKind.STORY, file_path="story.jpg"))

@@ -10,7 +10,8 @@ readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11,<3.13"
 dependencies = [
-    "pydantic>=2.14.4",
+    "aiograpi>=2.1.25",
+    "pydantic>=2.12.5",
 ]
 
 [project.scripts]
@@ -38,6 +39,10 @@ select = ["E", "F", "W", "I"]
 [tool.mypy]
 python_version = "3.11"
 strict = true
+
+[[tool.mypy.overrides]]
+module = ["aiograpi", "aiograpi.*"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
