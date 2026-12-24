@@ -1,0 +1,30 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Secrets and local state
+.env
+*.sqlite3
+*.sqlite3-journal
+session*.json
+*.log
+coding-rules.json
+
+# AI tooling
+.claude
+claude-plans/
+plan/
+tickets/
+graphify-out/
+src/graphify-out/
+code_analysis_results/
+/PLAN_*.md
+/PLAN.md
+/HANDOFF.md
+tmp/commit_msg.tmp

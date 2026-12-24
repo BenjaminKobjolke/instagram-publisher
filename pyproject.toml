@@ -1,0 +1,50 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "instagram-publisher"
+version = "0.1.0"
+description = "Publish images and videos to Instagram and record views, likes and replies"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+    "httpx>=0.29.0",
+    "pydantic>=2.14.4",
+    "statistics-api-supplier-library",
+    "websockets>=17.4",
+]
+
+[project.scripts]
+instagram-publisher = "instagram_publisher.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/instagram_publisher"]
+
+[dependency-groups]
+dev = [
+    "mypy>=2.5.0",
+    "pytest>=9.2.0",
+    "ruff>=0.17.8",
+    "statistics-api-supplier-library[testing]>=0.1.0",
+]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+extend-exclude = ["*.md", "contract"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.uv.sources]
+statistics-api-supplier-library = { path = "../../Intern/statistics-api-supplier-library", editable = true }
