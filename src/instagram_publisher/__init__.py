@@ -1,1 +1,1 @@
-"""Publish images and videos to WhatsApp status and record views, likes and replies."""
+"""Show locally recorded Instagram story and post statistics."""

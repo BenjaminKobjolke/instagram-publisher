@@ -14,7 +14,7 @@ if %ERRORLEVEL% neq 0 (
 
 echo Running tests...
 echo.
-uv run pytest tests/unit tests/contract -v
+uv run pytest tests/unit -v
 set TESTRESULT=%ERRORLEVEL%
 if %TESTRESULT% neq 0 (
     echo.

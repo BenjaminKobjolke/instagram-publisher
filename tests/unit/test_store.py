@@ -1,90 +1,98 @@
+import sqlite3
 from pathlib import Path
 
-from instagram_publisher.constants import STATUS_LIFETIME_SECONDS
-from instagram_publisher.models import Reaction, Reply, RunDay, View
-from instagram_publisher.store import StatusStore
+import pytest
+
+from instagram_publisher.constants import POST_TRACK_SECONDS, STORY_LIFETIME_SECONDS
+from instagram_publisher.errors import AppError
+from instagram_publisher.models import PostKind, Reply, Totals
+from instagram_publisher.store import PostStore
 from tests.helpers import NOW, make_post
 
 
-def test_live_posts_cutoff_and_session(store: StatusStore) -> None:
-    store.add_post(make_post("OLD", posted_at=NOW - STATUS_LIFETIME_SECONDS))
-    store.add_post(make_post("LIVE", posted_at=NOW - STATUS_LIFETIME_SECONDS + 1))
-    store.add_post(make_post("OTHER", session="other"))
-    assert [post.message_id for post in store.live_posts("test", NOW)] == ["LIVE"]
+@pytest.mark.parametrize(
+    ("kind", "lifetime"),
+    [(PostKind.STORY, STORY_LIFETIME_SECONDS), (PostKind.POST, POST_TRACK_SECONDS)],
+)
+def test_live_posts_use_each_kind_cutoff_and_sort_together(store: PostStore, kind: PostKind, lifetime: int) -> None:
+    store.add_post(make_post("cutoff", kind=kind, posted_at=NOW - lifetime))
+    store.add_post(make_post("inside", kind=kind, posted_at=NOW - lifetime + 1))
+    store.add_post(make_post("other-account", account="other"))
+    assert [post.media_id for post in store.live_posts("test", NOW)] == ["inside"]
 
 
-def test_posts_survive_reopening(tmp_path: Path) -> None:
-    with StatusStore(tmp_path / "a.sqlite3") as first:
-        first.add_post(make_post())
-    with StatusStore(tmp_path / "a.sqlite3") as second:
-        assert second.live_posts("test", NOW) == [make_post()]
+def test_live_posts_keep_oldest_first_for_mixed_kinds(store: PostStore) -> None:
+    store.add_post(make_post("later", kind=PostKind.POST, posted_at=NOW + 1))
+    store.add_post(make_post("earlier", kind=PostKind.STORY, posted_at=NOW - 1))
+    assert [post.media_id for post in store.live_posts("test", NOW + 100)] == ["earlier", "later"]
 
 
-def test_repeated_view_sync_does_not_duplicate(store: StatusStore) -> None:
+def test_posts_survive_reopening_and_restore_enum(tmp_path: Path) -> None:
+    path = tmp_path / "posts.sqlite3"
+    with PostStore(path) as first:
+        first.add_post(make_post(kind=PostKind.POST))
+    with PostStore(path) as second:
+        post = second.live_posts("test", NOW)[0]
+    assert post == make_post(kind=PostKind.POST)
+    assert post.kind is PostKind.POST
+    assert post.kind.lifetime_seconds == POST_TRACK_SECONDS
+
+
+def test_duplicate_posts_keep_primary_key_error(store: PostStore) -> None:
     store.add_post(make_post())
-    store.save_views([View("AAA", "1", NOW)])
-    store.save_views([View("AAA", "1", NOW), View("AAA", "2", NOW)])
-    assert store.stats()[0].views == 2
+    with pytest.raises(sqlite3.IntegrityError):
+        store.add_post(make_post())
 
 
-def test_reaction_add_change_remove(store: StatusStore) -> None:
+def test_replies_are_deduplicated_counted_and_stable(store: PostStore) -> None:
     store.add_post(make_post())
-    assert store.save_reaction(Reaction("AAA", "1", "💚", NOW))
-    assert store.save_reaction(Reaction("AAA", "1", "😂", NOW + 1))
-    assert store.stats()[0].emojis == ("😂",)
-    assert store.save_reaction(Reaction("AAA", "1", "", NOW + 2))
-    assert store.stats()[0].emojis == ()
+    assert store.save_reply(Reply("R1", "AAA", "😂"))
+    assert store.save_reply(Reply("R2", "AAA", "secret words"))
+    assert not store.save_reply(Reply("R1", "AAA", "duplicate"))
+    assert not store.save_reply(Reply("R3", "missing", "ignored"))
+    assert store.count_replies("AAA") == 2
+    assert store.count_replies("missing") == 0
+    assert store.stats()[0].reply_texts == ("😂", "secret words")
 
 
-def test_reaction_to_unknown_post_is_ignored(store: StatusStore) -> None:
-    assert not store.save_reaction(Reaction("NOPE", "1", "💚", NOW))
+def test_stats_use_latest_cumulative_snapshot_and_distinguish_missing_null_zero(store: PostStore) -> None:
+    store.add_post(make_post("AAA"))
+    store.add_post(make_post("BBB", account="other", kind=PostKind.POST, posted_at=NOW + 1))
+    store.add_post(make_post("CCC", posted_at=NOW + 2))
+    store.save_totals("AAA", "2026-01-03", Totals(7, 4, 2))
+    store.save_totals("AAA", "2026-01-01", Totals(2, 1, 0))
+    store.save_totals("AAA", "2026-01-03", Totals(None, 0, 0))
+    store.save_totals("BBB", "2026-01-02", Totals(0, 0, 0))
+    results = store.stats()
+    assert [entry.post.media_id for entry in results] == ["AAA", "BBB", "CCC"]
+    assert results[0].totals == Totals(None, 0, 0)
+    assert results[1].totals == Totals(0, 0, 0)
+    assert results[2].totals is None
+    assert [entry.post.media_id for entry in store.stats("test")] == ["AAA", "CCC"]
 
 
-def test_replies_count_per_message_and_only_once(store: StatusStore) -> None:
+def test_totals_reject_bad_dates_and_orphans(store: PostStore) -> None:
     store.add_post(make_post())
-    assert store.save_reply(Reply("R1", "AAA", "1", "😂", NOW))
-    assert store.save_reply(Reply("R2", "AAA", "1", 'two words, "quoted"', NOW))
-    assert not store.save_reply(Reply("R1", "AAA", "1", "😂", NOW))
-    assert store.stats()[0].replies == ("😂", 'two words, "quoted"')
+    with pytest.raises(ValueError):
+        store.save_totals("AAA", "2026-1-01", Totals(1, 2, 3))
+    with pytest.raises(sqlite3.IntegrityError):
+        store.save_totals("missing", "2026-01-01", Totals(1, 2, 3))
 
 
-def test_reply_to_unknown_post_is_ignored(store: StatusStore) -> None:
-    assert not store.save_reply(Reply("R1", "NOPE", "1", "😂", NOW))
-
-
-def test_stats_counts_are_independent(store: StatusStore) -> None:
-    store.add_post(make_post("AAA"))
-    store.add_post(make_post("BBB", posted_at=NOW + 1))
-    store.save_views([View("AAA", "1", NOW), View("AAA", "2", NOW)])
-    for sender in ("1", "2", "3"):
-        store.save_reaction(Reaction("AAA", sender, "💚", NOW))
-    for reply_id in ("R1", "R2", "R3", "R4"):
-        store.save_reply(Reply(reply_id, "AAA", "1", "😂", NOW))
-    stats = store.stats()
-    assert [(s.post.message_id, s.views, len(s.emojis), len(s.replies)) for s in stats] == [
-        ("AAA", 2, 3, 4),
-        ("BBB", 0, 0, 0),
-    ]
-
-
-def test_stats_can_be_limited_to_a_session(store: StatusStore) -> None:
-    store.add_post(make_post("AAA"))
-    store.add_post(make_post("OTHER", session="other"))
-    assert [s.post.message_id for s in store.stats("test")] == ["AAA"]
-    assert len(store.stats()) == 2
-
-
-def test_daily_counts_by_utc_day_and_session(store: StatusStore) -> None:
-    midnight = NOW - NOW % 86400
-    store.add_post(make_post("AAA"))
-    store.add_post(make_post("BBB"))
-    store.add_post(make_post("OTHER", session="other"))
-    store.save_views([View("AAA", "1", midnight - 1), View("AAA", "2", midnight), View("BBB", "1", midnight)])
-    store.save_views([View("AAA", "old", midnight - 86401), View("OTHER", "1", midnight)])
-    store.save_reaction(Reaction("AAA", "1", "💚", midnight))
-    for number, post in enumerate(("AAA", "AAA", "BBB", "OTHER")):
-        store.save_reply(Reply(f"R{number}", post, "1", "😂", midnight))
-    assert store.daily_counts("test", midnight - 86400) == [
-        RunDay("2027-01-14", views=1, likes=0, replies=0),
-        RunDay("2027-01-15", views=2, likes=1, replies=3),
-    ]
+def test_legacy_schema_is_rejected_without_changing_data(tmp_path: Path) -> None:
+    path = tmp_path / "legacy.sqlite3"
+    connection = sqlite3.connect(path)
+    connection.executescript(
+        "CREATE TABLE posts (message_id TEXT PRIMARY KEY, session TEXT NOT NULL, file_path TEXT NOT NULL, "
+        "sha256 TEXT NOT NULL, posted_at INTEGER NOT NULL); INSERT INTO posts VALUES ('kept', 'test', 'x', 'h', 1);"
+    )
+    connection.close()
+    before = sqlite3.connect(path).execute("SELECT name, sql FROM sqlite_master ORDER BY name").fetchall()
+    with pytest.raises(AppError, match="new DB_PATH"):
+        PostStore(path)
+    connection = sqlite3.connect(path)
+    after = connection.execute("SELECT name, sql FROM sqlite_master ORDER BY name").fetchall()
+    row = connection.execute("SELECT message_id FROM posts").fetchone()
+    connection.close()
+    assert after == before
+    assert row == ("kept",)
