@@ -37,3 +37,15 @@ they are intentionally referenced, not imported.
 - Checks: `tools/run_tests.bat`, `tools/run_integration_tests.bat`, `uv run ruff check .`,
   `uv run ruff format --check .`, `uv run mypy src tests`.
 - Commands that contact Instagram (`login`, `publish` without `--dry-run`, `sync`, `listen`) are run by the user only. Use `--dry-run` yourself.
+
+## Code Analysis
+
+After implementing a feature, finishing a plan, or fixing a bug, run the changed-files analyzer and fix every reported warning or error:
+
+```powershell
+cmd /c ".\tools\analyze_changed_and_new_files.bat"
+```
+
+The changed-files run filters findings to new or modified files compared with Git `HEAD`; it also exits nonzero when warnings or errors are reported. For a whole-project audit, run `tools\analyze_code.bat`.
+
+Analyzer reports are written as per-rule CSV files under `code_analysis_results/`. A missing CSV means that rule found no findings.
