@@ -22,12 +22,14 @@ from aiograpi.exceptions import (
 )
 from aiograpi.httpx_ext import HTTPError
 from aiograpi.mixins.challenge import ChallengeChoice
-from aiograpi.types import DirectMessage, DirectThread, Media, Viewer
+from aiograpi.types import Account, DirectMessage, DirectThread, Media, Viewer
 from pydantic import ValidationError
 
 from instagram_publisher.app_logger import AppLogger
 from instagram_publisher.constants import (
     ENV_IG_PASSWORD,
+    ENV_IG_USERNAME,
+    ENV_SESSION_PATH,
     FEED_PAGE_SIZE,
     INBOX_THREADS,
     MEDIA_TYPE_VIDEO,
@@ -103,7 +105,8 @@ class InstagramClient:
     def __init__(self, settings: Settings, api: Client | None = None) -> None:
         self._settings = settings
         self._api = api or Client(delay_range=REQUEST_DELAY_RANGE)
-        self._logged_in = False
+        # The verified name of the account; empty until a login succeeds.
+        self._account_name = ""
 
     def __enter__(self) -> "InstagramClient":
         self._runner = asyncio.Runner()
@@ -115,17 +118,16 @@ class InstagramClient:
         self._runner.close()
 
     def login(self, code: str = "", ask_code: AskCode | None = None) -> str:
-        """Log in, reusing the saved session, and return the user name. Without ask_code nothing prompts."""
-        if not self._logged_in:
+        """Log in, reusing the saved session, and return the name of the account. Without ask_code nothing prompts."""
+        if not self._account_name:
             self._load_session()
             # aiograpi's own handlers call input().
             self._api.challenge_code_handler = _challenge_code_handler(ask_code)
             self._api.change_password_handler = _refuse_password_change
-            if not self._run(self._api.login(self._settings.username, self._settings.password, verification_code=code)):
-                raise InstagramError("Instagram did not accept the login")
+            account_name = self._run(self._authenticate(code))
             self._api.dump_settings(self._settings.session_path)
-            self._logged_in = True
-        return str(self._api.username)
+            self._account_name = account_name
+        return self._account_name
 
     def post(self, upload: Upload) -> str:
         """Upload one file and return its media id."""
@@ -188,6 +190,42 @@ class InstagramClient:
             raise InstagramError(f"The session file {path} is damaged. Delete it and log in again") from None
         AppLogger.debug("Session file loaded", path=path)
 
+    async def _authenticate(self, code: str) -> str:
+        """Reuse the loaded session or log in, and return the verified name of the account."""
+        username, password = self._settings.username.strip(), self._settings.password
+        expired = False
+        if self._api.user_id:
+            # aiograpi's login would send the same request but ignore whose account answers.
+            # The challenge flow reads both values.
+            self._api.username, self._api.password = username, password
+            try:
+                return await self._verified_name()
+            except LoginRequired:
+                expired = True
+        if not await self._api.login(username, password, relogin=expired, verification_code=code):
+            raise InstagramError("Instagram did not accept the login")
+        return await self._verified_name()
+
+    async def _verified_name(self) -> str:
+        """Ask Instagram whose account is signed in; any other than the configured one is an error."""
+        try:
+            account: Account = await self._api.account_info()
+        except (KeyError, TypeError):
+            # aiograpi reads the answer without checking its shape.
+            name = ""
+        else:
+            name = account.username.strip()
+        if not name:
+            raise InstagramError("Instagram did not say which account is signed in. Try again later")
+        configured = self._settings.username.strip()
+        if name.casefold() != configured.casefold():
+            raise InstagramError(
+                f"Instagram is signed in as '{name}', but {ENV_IG_USERNAME} is '{configured}'. "
+                f"Correct {ENV_IG_USERNAME}, or set {ENV_SESSION_PATH} to another file for another account. "
+                f"Session file: {self._settings.session_path}"
+            )
+        return name
+
     def _run(self, operation: Coroutine[Any, Any, Answer]) -> Answer:
         """Run one aiograpi coroutine; the only place that catches aiograpi's exceptions."""
         try:
@@ -195,6 +233,6 @@ class InstagramClient:
         # RuntimeError: aiograpi raises it for a video it cannot read.
         except (ClientError, HTTPError, ValidationError, OSError, RuntimeError) as error:
             if isinstance(error, LoginRequired):
-                self._logged_in = False
+                self._account_name = ""
             # "from None": a traceback of the cause would show response bodies.
             raise InstagramError(_describe(error)) from None
