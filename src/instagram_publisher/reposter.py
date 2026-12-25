@@ -3,6 +3,7 @@
 import re
 import sqlite3
 import time
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from instagram_publisher.confirmed_login import log_in
@@ -15,12 +16,20 @@ from instagram_publisher.store import PostStore
 
 # A user name can come before the type of the post.
 _POST_PATH = re.compile(r"(?:/[A-Za-z0-9_.]+)?/(?:p|reel|reels|tv)/([A-Za-z0-9_-]+)/?")
+# Exactly the length of a code, so that endings such as [1080p] are not taken for one.
+_DOWNLOAD_NAME = re.compile(rf".*\[([A-Za-z0-9_-]{{{SHORT_CODE_CHARS}}})\]")
 
 
-def post_code(url: str) -> str:
-    """Read the short code from the link of a post or Reel."""
+def post_code(source: str) -> str:
+    """Read the short code from the link of a post or Reel, or from the name of a file that yt-dlp downloaded."""
+    path = Path(source)
+    if path.is_file():
+        name = _DOWNLOAD_NAME.fullmatch(path.stem)
+        if name is None:
+            raise PublishError(f"The file name does not end with the ID of an Instagram post in brackets: {path.name}")
+        return name[1]
     try:
-        parts = urlsplit(url)
+        parts = urlsplit(source)
         known = parts.scheme in ("http", "https") and parts.hostname in INSTAGRAM_HOSTS
     except ValueError:
         known = False
@@ -29,7 +38,7 @@ def post_code(url: str) -> str:
         raise PublishError("Share links are not supported. Open the link in a browser and copy the address it leads to")
     match = _POST_PATH.fullmatch(parts.path) if known else None
     if match is None:
-        raise PublishError(f"Not a link to an Instagram post or Reel: {url}")
+        raise PublishError(f"Not a link to an Instagram post or Reel, and not a file: {source}")
     return match[1][:SHORT_CODE_CHARS]
 
 

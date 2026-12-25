@@ -83,7 +83,9 @@ def create_argument_parser() -> argparse.ArgumentParser:
     )
     publish.add_argument("--dry-run", action="store_true", help="list the files without contacting Instagram")
     repost = commands.add_parser(Command.REPOST, help="share an existing post or Reel of any account")
-    repost.add_argument("url", help="link to the post or Reel, without the part from the ? on")
+    repost.add_argument(
+        "source", help="link to the post or Reel, without the part from the ? on, or a file downloaded with yt-dlp"
+    )
     repost.add_argument(
         "--as",
         dest="kind",
@@ -91,7 +93,9 @@ def create_argument_parser() -> argparse.ArgumentParser:
         default=RepostKind.REPOST.value,
         help="repost it like the button in the app (default) or show it in your story",
     )
-    repost.add_argument("--dry-run", action="store_true", help="check the link without contacting Instagram")
+    repost.add_argument(
+        "--dry-run", action="store_true", help="check the link or file name without contacting Instagram"
+    )
     repost.add_argument("--again", action="store_true", help="share it even if this tool already did")
     commands.add_parser(Command.SYNC, help="read the views, likes and replies of live stories and posts once")
     commands.add_parser(
@@ -183,7 +187,7 @@ def _publish(publisher: Publisher, args: argparse.Namespace) -> int:
 
 
 def _repost(reposter: Reposter, args: argparse.Namespace) -> int:
-    code, kind = post_code(args.url), RepostKind(args.kind)
+    code, kind = post_code(args.source), RepostKind(args.kind)
     if args.dry_run:
         line = f"{kind.value}  {code}"
         earlier = reposter.preview(code, kind)
