@@ -1,7 +1,7 @@
 # Publishing and Tracking
 
-How the tool posts images and videos to Instagram and records views, likes and replies. For setup, the command overview
-and the warning about the private API, see the [README](../README.md).
+How the tool posts images and videos to Instagram, shares existing posts, and records views, likes and replies.
+For setup, the command overview and the warning about the private API, see the [README](../README.md).
 
 Not everything here has been seen with a real account yet, see [Not yet confirmed](#not-yet-confirmed).
 
@@ -12,13 +12,14 @@ Not everything here has been seen with a real account yet, see [Not yet confirme
 | `login` | Once | A login, or a check of the saved session | Session file, `accounts` |
 | `link-history --from OLD_NAME` | Once | Nothing | Nothing; with `--apply` the account number in `posts` |
 | `publish <path>` | Until all files are posted | A login, then one upload per file | Session file, `accounts`, `posts` |
+| `repost <link>` | Once | A login, then the details of the post and one share | Session file, `accounts`, `reposts` |
 | `sync` | Once | A login, then viewers and chats for stories, the newest own posts for feed posts | Session file, `accounts`, `replies`, `totals` |
 | `listen` | Until Ctrl-C | The same as `sync`, every 15 minutes | The same as `sync` |
 | `stats` | Once | Nothing, reads the database only | Nothing |
 | `submit` | Once | Nothing, sends the database figures to statistics-api | Nothing |
 
-`publish --dry-run` does not log in either. Every command creates the database when it is missing and upgrades one
-from an earlier version, see [Accounts and renames](#accounts-and-renames).
+`publish --dry-run` and `repost --dry-run` do not log in either. Every command creates the database when it is
+missing and upgrades one from an earlier version, see [Accounts and renames](#accounts-and-renames).
 
 `sync` reads the media that this tool posted to the signed-in account and that are still live: stories for 24 hours, feed
 posts for 30 days. If no story is live, it does not read the chats. If no feed post is live, it does not read the posts.
@@ -61,6 +62,35 @@ Each step is logged, with the elapsed time every 10 seconds while a file is bein
 {"message": "Sending to Instagram", "file": "clip.mp4"}
 {"message": "Sending to Instagram, still running", "file": "clip.mp4", "seconds": 10}
 ```
+
+## Reposting
+
+`repost <link>` shares an existing post or Reel that Instagram lets the account share. Its author stays credited.
+
+| Option | Result | Output |
+|---|---|---|
+| `--as repost` (default) | A repost, like with the Repost button in the app | `reposted  DhHpkwuNMXD  by jamesclear` |
+| `--as story` | The post as a sticker on a black background in your story | `shared to story  DhHpkwuNMXD  by jamesclear` |
+| `--dry-run` | Nothing is shared | `repost  DhHpkwuNMXD` or `story  DhHpkwuNMXD` |
+
+1. Read the short code from the link. Links with `/p/`, `/reel/`, `/reels/` and `/tv/` work, also with a user name before
+   that part. Share links (`/share/…`) do not: open them in a browser and copy the address they lead to.
+2. Log in.
+3. Stop if this tool already shared the post the same way from this account. `--again` skips this check.
+4. Look up the post, share it once and remember the time.
+
+`--dry-run` does only step 1 and shows an earlier share, for example `(already shared on 2026-12-25 14:30)`. For that it
+uses the account that last confirmed the name in `IG_USERNAME`.
+
+- **Delete everything from the `?` on in the link.** Windows splits the command at an `&`, even in quotes, before
+  `start.bat` starts. The post is then shared, but Windows runs the rest of the link as a command, prints an error such as
+  `'igsh' is not recognized` and returns exit code 1.
+- **The check knows only what this tool shared**, not reposts made in the app. A repost and a story of the same post count
+  separately. A story counts even after its 24 hours.
+- **There is no automatic retry.** After an error that says `It may be online anyway`, check in Instagram before you run
+  the command again. The tool has not remembered that share.
+- **Shared posts have no statistics.** `sync`, `stats` and `submit` ignore them, also those in your story.
+- To undo a repost, use the app. `repost --again` does not replace the earlier one.
 
 ## Captions
 
@@ -164,8 +194,8 @@ Each successful login saves which number the current name belongs to. That costs
 2. Run `start.bat login` and restart `listen` if it is running.
 
 Files that are still live are skipped as before, `sync` keeps updating earlier posts, and `submit` keeps sending them.
-`publish`, `sync` and `listen` also confirm the new name themselves. `publish --dry-run` and `submit` cannot, because
-they do not contact Instagram:
+`publish`, `repost`, `sync` and `listen` also confirm the new name themselves. `publish --dry-run` and `submit` cannot,
+because they do not contact Instagram:
 
 - With a name that no login has confirmed yet, they stop and ask for `start.bat login`. Only an empty database needs none.
 - They do not notice a rename by themselves. If another account now has your old name and `IG_USERNAME` still contains it,
@@ -176,6 +206,9 @@ they do not contact Instagram:
 Earlier versions stored only the name. The first command that opens such a database, also `stats`, adds the account number
 as an empty column. This happens completely or not at all, and posts, replies and totals stay as they are. An earlier
 version of the tool can no longer open the file afterwards, so copy it first if you may want to go back.
+
+A database that already has the account numbers but no table `reposts` gets that table in the same way, also from a
+`--dry-run`. Nothing has to be linked again.
 
 The tool does not guess whose posts these are, because a name can change its owner. You link each name once:
 
@@ -200,8 +233,8 @@ to    new_name  (account number 1234567890)
   sure. Applying it again to the same account changes nothing. If one of the posts already belongs to another account,
   nothing is linked.
 - **Every old name must be linked**, also those of accounts you do not use at the moment. Until then `publish`,
-  `publish --dry-run`, `sync` and `submit` stop before they contact anyone, and `listen` logs a warning every round and
-  continues once all are linked. `login`, `link-history` and `stats` always work.
+  `publish --dry-run`, `repost`, `sync` and `submit` stop before they contact anyone, and `listen` logs a warning every
+  round and continues once all are linked. `login`, `link-history`, `repost --dry-run` and `stats` always work.
 - For a name of another account, set `IG_USERNAME`, `IG_PASSWORD` and `SESSION_PATH` to that account, then log in and
   link.
 - If you can no longer log in to that account, its posts cannot be linked. Choose a new `DB_PATH` then. The new database
@@ -221,6 +254,9 @@ Used with aiograpi 2.1.25. All of them are in `instagram_client.py`.
 | Post a video story | `video_upload_to_story` |
 | Post a photo to the feed | `photo_upload` |
 | Post a Reel | `clip_upload` |
+| Find the post to share | `media_pk_from_code` (offline), `media_info_v1` |
+| Repost | `media_note_create` |
+| Share a post to the story | `media_share_to_story`, which also makes the black background |
 | Views and likes of a story | `story_viewers`, counting the viewers and their `has_liked` |
 | Views, likes and comments of feed posts | `user_medias_paginated_v1`, one page of 30 posts |
 | Story replies | `direct_threads` and `direct_pending_inbox`, messages of the type `reel_share` |
@@ -236,6 +272,7 @@ SQLite file at `DB_PATH`. The tool upgrades a database from its own earlier vers
 | `posts` | `media_id`, `account`, `kind`, `file_path`, `sha256`, `posted_at`, `account_id` | `media_id` |
 | `replies` | `media_id`, `reply_id`, `text` | `media_id`, `reply_id` |
 | `totals` | `media_id`, `day`, `views`, `likes`, `replies` | `media_id`, `day` |
+| `reposts` | `account_id`, `kind`, `code`, `reposted_at` | `account_id`, `kind`, `code` |
 
 - `media_id` is Instagram's number of the post, without the user ID that some answers append.
 - `account_id` is Instagram's permanent number of the account. In `posts` it is empty until an old post is linked.
@@ -243,6 +280,8 @@ SQLite file at `DB_PATH`. The tool upgrades a database from its own earlier vers
 - `account` is the name at the time of posting. It is only a label and does not change after a rename.
 - `kind` is `story` or `post`. `posted_at` is in Unix seconds, `day` is a UTC date such as `2026-12-25`.
 - `views` is empty when Instagram provides none.
+- `reposts` has one row per post, account and way of sharing, with the time of the last share. `kind` is `repost` or
+  `story` there, `code` is the short code from the link, and `reposted_at` is in Unix seconds.
 - `replies` holds story replies only. Comments are only counted, in `totals`.
 
 ## Troubleshooting
@@ -262,7 +301,15 @@ SQLite file at `DB_PATH`. The tool upgrades a database from its own earlier vers
 | `Nothing was posted. Fix or remove these files` | Convert, shorten or remove the named files, then run `publish` again |
 | `videos need ffmpeg and ffprobe` | Install ffmpeg, open a new terminal and check that both start |
 | `Stopped at …` | See [Publishing](#publishing): check in Instagram before you run `publish` again |
-| `The database has an unknown schema` | `DB_PATH` points to the database of another tool. Choose a new file. |
+| `Not a link to an Instagram post or Reel` | Copy the link of a single post. Links to profiles, stories and other sites do not work. |
+| `Share links are not supported` | Open the link in a browser and copy the address it leads to |
+| `… was already reposted on …`, `… was already shared to story on …` | This tool shared the post before, and nothing was shared now. Add `--again` to do it anyway. |
+| `MediaNotFound: …` | The post was deleted, or your account may not see it. Nothing was shared. |
+| `Instagram sent no usable details of the post` | Nothing was shared. Try again later. If it stays, update aiograpi with `update.bat`. |
+| `… It may be online anyway` after `repost` | See [Reposting](#reposting): check in Instagram before you run `repost` again |
+| `… but the tool could not remember it` | The post **was** shared. Do not run `repost` again, and check whether the file at `DB_PATH` can be written. |
+| `'igsh' is not recognized` or similar after `repost` | The link had an `&`. The post was probably shared, so check in Instagram. Next time delete everything from the `?` on. |
+| `The database has an unknown schema` | `DB_PATH` points to the database of another tool or of a newer version of this one. Choose another file. |
 | `The database has posts that are not linked to an account yet` | The database is from an earlier version. Link every listed name, see [Accounts and renames](#accounts-and-renames). |
 | `IG_USERNAME '…' has not been confirmed yet` | Run `start.bat login` once, for example after a rename |
 | `No posts are stored under '…'` | The name after `--from` is wrong. The message lists the names that can be linked. |
@@ -279,11 +326,15 @@ These points are assumptions in the code. No run with a real account has confirm
 - 15 minutes as the longest Reel
 - 100 MB as the largest video file
 - That a story photo that is not 9:16 is center-cropped
+- Both ways of `repost`, and which posts Instagram lets an account share
 
 ## Not supported
 
 - Several images in one post (carousels)
-- Stickers, links and mentions in stories
+- Stickers, links and mentions in stories, except the shared post of `repost --as story`
+- Statistics of shared posts
+- Text on a repost, another background or sticker position, undoing a repost, several links at once
+- Recognizing reposts that were made in the app
 - A proxy setting
 - Two-factor codes generated from a stored seed
 - Views of photo posts
@@ -292,8 +343,9 @@ These points are assumptions in the code. No run with a real account has confirm
 
 ## Code
 
-All in `src/instagram_publisher/`: `cli.py` (commands and output), `publisher.py` (posting), `video_tools.py` (ffmpeg),
-`collector.py` (`sync` and `listen`), `submitter.py` (`submit`), `instagram_client.py` (aiograpi and error messages),
-`store.py` (SQLite), `store_schema.py` (tables and upgrade), `account_history.py` (account numbers and `link-history`),
-`confirmed_login.py` (login that saves the account number), `models.py` (typed records and validation of replies),
-`settings.py` (`.env` values), `constants.py` (limits), `app_logger.py` (log), `errors.py` (expected failures).
+All in `src/instagram_publisher/`: `cli.py` (commands and output), `publisher.py` (posting), `reposter.py` (`repost`),
+`video_tools.py` (ffmpeg), `collector.py` (`sync` and `listen`), `submitter.py` (`submit`),
+`instagram_client.py` (aiograpi and error messages), `store.py` (SQLite), `store_schema.py` (tables and upgrade),
+`account_history.py` (account numbers and `link-history`), `confirmed_login.py` (login that saves the account number),
+`models.py` (typed records and validation of replies), `settings.py` (`.env` values), `constants.py` (limits),
+`app_logger.py` (log), `errors.py` (expected failures).

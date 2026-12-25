@@ -1,8 +1,9 @@
 # Instagram Publisher
 
 Command line tool that posts images and videos to Instagram, as stories or to the feed, and records their views, likes
-and replies in a local SQLite file. It can also submit them to statistics-api, which feeds the statistics dashboard. The
-sibling tool for WhatsApp status is [WhatsApp Publisher](https://github.com/BenjaminKobjolke/whatsapp-publisher).
+and replies in a local SQLite file. It can also share existing posts of any account, and submit the recorded numbers to
+statistics-api, which feeds the statistics dashboard. The sibling tool for WhatsApp status is
+[WhatsApp Publisher](https://github.com/BenjaminKobjolke/whatsapp-publisher).
 
 > [!WARNING]
 > This tool uses Instagram's private API through [aiograpi](https://pypi.org/project/aiograpi/), which Instagram's
@@ -38,8 +39,8 @@ Python packages: `aiograpi`, `pydantic`.
 3. Run `start.bat login`. With two-factor authentication, run `start.bat login --code <code>`.
 
 **Another account:** change `IG_USERNAME`, `IG_PASSWORD` and `SESSION_PATH`. If the saved session belongs to another
-account than `IG_USERNAME`, `login`, `publish` and `sync` stop with an error that names the session file and leave it
-unchanged. `listen` logs that error every round and reads nothing.
+account than `IG_USERNAME`, `login`, `publish`, `repost` and `sync` stop with an error that names the session file and
+leave it unchanged. `listen` logs that error every round and reads nothing.
 
 **Renamed account:** update `IG_USERNAME` and run `start.bat login` once. Keep `SESSION_PATH`, the saved session stays
 valid. Earlier posts stay with the account, because the tool stores Instagram's permanent account number with each post.
@@ -55,6 +56,9 @@ start.bat link-history --from OLD_NAME
 start.bat publish "D:\path\to\media" --dry-run
 start.bat publish "D:\path\to\media"
 start.bat publish "D:\path\to\media\beach.jpg" --as post --caption "At the beach"
+start.bat repost "https://www.instagram.com/reel/DhHpkwuNMXD/" --dry-run
+start.bat repost "https://www.instagram.com/reel/DhHpkwuNMXD/"
+start.bat repost "https://www.instagram.com/reel/DhHpkwuNMXD/" --as story
 start.bat sync
 start.bat listen
 start.bat stats
@@ -66,6 +70,7 @@ start.bat submit
 | `login` | Logs in, saves the session and the account number, and prints `logged in as <name>`. `--code <code>` passes a two-factor code. If Instagram sends a code by SMS or email, the command asks for it. No other command ever prompts. |
 | `link-history --from OLD_NAME` | Shows which old posts would be linked to the account in `IG_USERNAME`. `--apply` links them. Does not contact Instagram. |
 | `publish <path>` | Posts a single jpg, jpeg, png or mp4 file, or all of them in a folder one after another, in filename order. Without options they become stories. `--as post` posts to the feed instead, where videos become Reels. `--caption <text>` sets the text of feed posts. `--dry-run` only lists the files and does not contact Instagram. |
+| `repost <link>` | Shares an existing post or Reel of any account, with its author credited. Without options it is reposted, like with the Repost button in the app. `--as story` shows it in your story instead. If this tool already shared the post the same way, the command stops; `--again` shares it anyway. `--dry-run` only checks the link and does not contact Instagram. |
 | `sync` | Updates the views, likes and replies of stories from the last 24 hours and feed posts from the last 30 days once. |
 | `listen` | Repeats `sync` every 15 minutes until you press Ctrl-C. Submits to statistics-api every hour if configured. |
 | `stats` | Prints the latest recorded views, likes and replies per post, oldest first, without contacting Instagram. |
@@ -76,6 +81,12 @@ start.bat submit
 If posting fails, `publish` stops. Check in Instagram whether the last file went online, and if it did, move it out
 of the folder. Then run the same command again: files that were recorded and are still live are skipped.
 
+**Delete everything from the `?` on before you pass a link to `repost`.** Windows cuts the command at an `&` in the link,
+even in quotes, and runs the rest as another command. The post would be shared, but the command would look failed.
+
+If sharing fails, check in Instagram whether the post was shared before you run `repost` again. Shared posts do not appear
+in `stats` or the dashboard.
+
 In `stats`, `- views` means that Instagram provides no views, as for photos in the feed, and `not synced yet` means that
 nothing was read so far. Emoji-only replies to stories are shown, other replies are only counted.
 
@@ -84,8 +95,8 @@ Details: [docs/PUBLISHING.md](docs/PUBLISHING.md).
 ## Linking old posts
 
 Needed once, and only if your database is from a version that did not store the account number. Until then, `publish`
-(also with `--dry-run`), `sync`, `listen` and `submit` stop with an error that lists the names to link, or log it. This
-keeps the tool from posting files twice.
+(also with `--dry-run`), `repost`, `sync`, `listen` and `submit` stop with an error that lists the names to link, or log
+it. This keeps the tool from posting files twice.
 
 1. Set `IG_USERNAME` to the current name of the account and run `start.bat login`.
 2. Run `start.bat link-history --from OLD_NAME`, with the name from the error. It can be the same as the current one.
