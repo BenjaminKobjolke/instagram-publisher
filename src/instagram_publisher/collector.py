@@ -1,23 +1,27 @@
-"""Read the counters and story replies of live media and store them per UTC day."""
+"""Read the counters and story replies of live media, store them per UTC day and submit them hourly."""
 
 import time
 from collections.abc import Sequence
 from datetime import UTC, datetime
 
 from instagram_publisher.app_logger import AppLogger
-from instagram_publisher.constants import MAX_WAIT_SECONDS, POLL_SECONDS
-from instagram_publisher.errors import InstagramError
+from instagram_publisher.constants import MAX_WAIT_SECONDS, POLL_SECONDS, SUBMIT_SECONDS
+from instagram_publisher.errors import InstagramError, SubmitError
 from instagram_publisher.instagram_client import InstagramClient
 from instagram_publisher.models import Post, PostKind, SyncResult, Totals
 from instagram_publisher.settings import Settings
 from instagram_publisher.store import PostStore
+from instagram_publisher.submitter import Submitter
 
 
 class Collector:
-    def __init__(self, client: InstagramClient, store: PostStore, settings: Settings) -> None:
+    def __init__(
+        self, client: InstagramClient, store: PostStore, settings: Settings, submitter: Submitter | None = None
+    ) -> None:
         self._client = client
         self._store = store
         self._settings = settings
+        self._submitter = submitter
 
     def sync(self) -> SyncResult:
         """Read all live media once; one failing story or post does not stop the others."""
@@ -30,8 +34,11 @@ class Collector:
         return SyncResult(synced, len(live) - synced)
 
     def listen(self) -> None:
-        """Sync every POLL_SECONDS until interrupted; the caller handles the KeyboardInterrupt."""
+        """Sync every POLL_SECONDS and submit hourly until interrupted; the caller handles the KeyboardInterrupt."""
         AppLogger.info("Listening for views, likes and replies", username=self._settings.username)
+        if self._submitter is None:
+            AppLogger.info("Statistics API is not configured, nothing will be submitted")
+        next_submit = time.monotonic()
         while True:
             try:
                 result = self.sync()
@@ -39,7 +46,17 @@ class Collector:
             except InstagramError as error:
                 AppLogger.warning(f"Not synced, next attempt in {POLL_SECONDS // 60} minutes", error=error)
             for _ in range(POLL_SECONDS // MAX_WAIT_SECONDS):
+                if self._submitter and time.monotonic() >= next_submit:
+                    self._submit(self._submitter)
+                    next_submit = time.monotonic() + SUBMIT_SECONDS
                 time.sleep(MAX_WAIT_SECONDS)
+
+    def _submit(self, submitter: Submitter) -> None:
+        try:
+            run = submitter.submit()
+            AppLogger.info("Statistics submitted", posts=len(run.posts), days=len(run.daily))
+        except SubmitError as error:
+            AppLogger.warning(f"Statistics not submitted, next attempt in {SUBMIT_SECONDS // 60} minutes", error=error)
 
     def _sync_stories(self, stories: Sequence[Post], day: str) -> int:
         if not stories:

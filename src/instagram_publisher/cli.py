@@ -1,4 +1,4 @@
-"""Command line for the Instagram login, publishing, and collecting and showing statistics."""
+"""Command line for the Instagram login, publishing, and collecting, showing and submitting statistics."""
 
 import argparse
 import io
@@ -13,13 +13,14 @@ from pathlib import Path
 
 from instagram_publisher.app_logger import AppLogger
 from instagram_publisher.collector import Collector
-from instagram_publisher.constants import POLL_SECONDS
-from instagram_publisher.errors import AppError
+from instagram_publisher.constants import ENV_STATISTICS_API_KEY, ENV_STATISTICS_API_URL, POLL_SECONDS
+from instagram_publisher.errors import AppError, ConfigError
 from instagram_publisher.instagram_client import InstagramClient
 from instagram_publisher.models import PostKind, SelectedFile
 from instagram_publisher.publisher import Publisher
 from instagram_publisher.settings import DEFAULT_LOG_LEVEL, Settings
 from instagram_publisher.store import PostStore
+from instagram_publisher.submitter import Submitter
 
 EXIT_OK = 0
 EXIT_FAILED = 1
@@ -37,12 +38,13 @@ class Command(StrEnum):
     PUBLISH = "publish"
     SYNC = "sync"
     LISTEN = "listen"
+    SUBMIT = "submit"
 
 
 def create_argument_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="instagram-publisher",
-        description="Log in to Instagram, publish images and videos, and collect and show statistics.",
+        description="Log in to Instagram, publish images and videos, and collect, show and submit statistics.",
     )
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser(Command.STATS, help="print the latest recorded totals for each post")
@@ -67,7 +69,10 @@ def create_argument_parser() -> argparse.ArgumentParser:
     )
     publish.add_argument("--dry-run", action="store_true", help="list the files without contacting Instagram")
     commands.add_parser(Command.SYNC, help="read the views, likes and replies of live stories and posts once")
-    commands.add_parser(Command.LISTEN, help=f"repeat sync every {POLL_SECONDS // 60} minutes until Ctrl-C")
+    commands.add_parser(
+        Command.LISTEN, help=f"repeat sync every {POLL_SECONDS // 60} minutes until Ctrl-C; submit hourly if configured"
+    )
+    commands.add_parser(Command.SUBMIT, help="send the recorded views, likes and replies to the statistics API once")
     return parser
 
 
@@ -152,6 +157,14 @@ def _listen(collector: Collector) -> int:
     return EXIT_OK
 
 
+def _submit(submitter: Submitter | None) -> int:
+    if submitter is None:
+        raise ConfigError(f"{ENV_STATISTICS_API_URL} and {ENV_STATISTICS_API_KEY} are not set, see .env.example")
+    run = submitter.submit()
+    print(f"{len(run.posts)} posts and {len(run.daily)} days submitted")
+    return EXIT_OK
+
+
 def _run(args: argparse.Namespace, settings: Settings) -> int:
     if args.command == Command.LOGIN:
         with InstagramClient(settings) as client:
@@ -159,13 +172,17 @@ def _run(args: argparse.Namespace, settings: Settings) -> int:
     with PostStore(settings.db_path) as store:
         if args.command == Command.STATS:
             return _stats(store)
+        api = settings.statistics_api
+        submitter = Submitter(api, store, settings.username) if api else None
+        if args.command == Command.SUBMIT:
+            return _submit(submitter)
         with InstagramClient(settings) as client:
             if args.command == Command.PUBLISH:
                 return _publish(Publisher(client, store, settings), args)
             if args.command == Command.SYNC:
                 return _sync(Collector(client, store, settings))
             if args.command == Command.LISTEN:
-                return _listen(Collector(client, store, settings))
+                return _listen(Collector(client, store, settings, submitter))
         raise AppError(f"Unsupported command: {args.command}")
 
 
