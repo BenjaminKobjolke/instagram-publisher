@@ -29,22 +29,27 @@ if %ERRORLEVEL% neq 0 (
 
 echo.
 echo [3/4] Running linting checks...
+set RESULT=0
 uv run ruff check src/ tests/
 if %ERRORLEVEL% neq 0 (
     echo WARNING: Linting issues found
+    set RESULT=1
 )
 
 uv run mypy src/
 if %ERRORLEVEL% neq 0 (
     echo WARNING: Type checking issues found
+    set RESULT=1
 )
 
 echo.
 echo [4/4] Running tests...
 uv run pytest tests/ -q
-if %ERRORLEVEL% neq 0 (
+set TESTRESULT=%ERRORLEVEL%
+if %TESTRESULT% neq 0 (
     echo WARNING: Some tests failed after update
     echo You may need to fix compatibility issues
+    set RESULT=%TESTRESULT%
 )
 
 echo.
@@ -55,3 +60,4 @@ echo.
 echo Updated packages are now in uv.lock
 echo Remember to commit uv.lock if everything works correctly
 echo.
+exit /b %RESULT%
