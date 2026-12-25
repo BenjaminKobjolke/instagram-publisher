@@ -81,6 +81,35 @@ def test_window_is_the_last_30_utc_days(store: PostStore) -> None:
     assert run.daily[0] == RunDay("2026-11-23", 1, 0, 0)
 
 
+def test_recovered_counters_are_not_sent_as_new_activity(store: PostStore) -> None:
+    store.add_post(make_post(posted_at=at("2026-12-18T10:00:00")))
+    store.save_totals("AAA", "2026-12-18", Totals(100, 10, 5))
+    store.save_totals("AAA", "2026-12-19", Totals(0, 0, 0))
+    store.save_totals("AAA", "2026-12-21", Totals(100, 10, 5))
+    store.save_totals("AAA", "2026-12-22", Totals(105, 9, 6))
+    run = build_run(store, "test", FETCHED_AT)
+    assert run.daily == [
+        RunDay("2026-12-18", 100, 10, 5),
+        RunDay("2026-12-19", 0, 0, 0),
+        RunDay("2026-12-20", 0, 0, 0),
+        RunDay("2026-12-21", 0, 0, 0),
+        RunDay("2026-12-22", 5, 0, 1),
+    ]
+    # The totals are the latest reading, even below an earlier peak.
+    assert [(post.views, post.likes, post.replies) for post in run.posts] == [(105, 9, 6)]
+
+
+def test_peak_before_the_window_still_limits_the_gains(store: PostStore) -> None:
+    store.add_post(make_post(posted_at=at("2026-11-01T10:00:00")))
+    store.save_totals("AAA", "2026-11-01", Totals(100, 0, 0))
+    store.save_totals("AAA", "2026-11-22", Totals(0, 0, 0))
+    store.save_totals("AAA", "2026-11-23", Totals(100, 0, 0))
+    store.save_totals("AAA", "2026-12-22", Totals(102, 0, 0))
+    daily = build_run(store, "test", FETCHED_AT).daily
+    assert len(daily) == 30
+    assert [day for day in daily if day.views] == [RunDay("2026-12-22", 2, 0, 0)]
+
+
 def test_post_dated_after_today_is_left_out(store: PostStore) -> None:
     store.add_post(make_post("LAST", posted_at=at("2026-12-22T23:59:59")))
     store.add_post(make_post("FUTURE", posted_at=at("2026-12-23T00:00:00")))

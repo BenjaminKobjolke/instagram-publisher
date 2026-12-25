@@ -124,6 +124,81 @@ def test_daily_counts_add_up_the_posts_of_one_account(store: PostStore) -> None:
     assert store.daily_counts("test", "2026-01-01") == [RunDay("2026-01-01", 2, 4, 6)]
 
 
+@pytest.mark.parametrize("metric", ["views", "likes", "replies"])
+@pytest.mark.parametrize(
+    ("readings", "gains"),
+    [((100, 0, 100, 105), (100, 0, 0, 5)), ((100, 60, 80, 110), (100, 0, 0, 10))],
+)
+def test_daily_counts_only_count_above_the_highest_earlier_value(
+    store: PostStore, metric: str, readings: tuple[int, ...], gains: tuple[int, ...]
+) -> None:
+    zeros = {"views": 0, "likes": 0, "replies": 0}
+    days = [f"2026-01-0{number}" for number in range(1, 5)]
+    store.add_post(make_post())
+    for day, reading in zip(days, readings, strict=True):
+        store.save_totals("AAA", day, Totals(**(zeros | {metric: reading})))
+    assert store.daily_counts("test", days[0]) == [
+        RunDay(day, **(zeros | {metric: gain})) for day, gain in zip(days, gains, strict=True)
+    ]
+
+
+def test_daily_counts_compare_with_a_peak_from_before_the_limit(store: PostStore) -> None:
+    store.add_post(make_post())
+    # Saved out of order and with gaps: only the dates decide what is earlier.
+    store.save_totals("AAA", "2026-03-05", Totals(103, 13, 9))
+    store.save_totals("AAA", "2026-03-01", Totals(100, 10, 5))
+    store.save_totals("AAA", "2026-01-01", Totals(100, 10, 5))
+    store.save_totals("AAA", "2026-02-27", Totals(0, 4, 0))
+    assert store.daily_counts("test", "2026-03-01") == [
+        RunDay("2026-03-01", 0, 0, 0),
+        RunDay("2026-03-05", 3, 3, 4),
+    ]
+
+
+def test_daily_counts_keep_a_peak_per_metric_and_post(store: PostStore) -> None:
+    for media_id, account in (("AAA", "test"), ("BBB", "test"), ("CCC", "other")):
+        store.add_post(make_post(media_id, account=account))
+    store.save_totals("AAA", "2026-01-01", Totals(100, 1, 0))
+    store.save_totals("AAA", "2026-01-02", Totals(50, 20, 0))
+    store.save_totals("AAA", "2026-01-03", Totals(90, 10, 7))
+    store.save_totals("AAA", "2026-01-04", Totals(101, 22, 8))
+    store.save_totals("BBB", "2026-01-03", Totals(2, 1, 1))
+    store.save_totals("BBB", "2026-01-04", Totals(5, 1, 0))
+    store.save_totals("CCC", "2026-01-01", Totals(900, 900, 900))
+    store.save_totals("CCC", "2026-01-04", Totals(999, 999, 999))
+    assert store.daily_counts("test", "2026-01-01") == [
+        RunDay("2026-01-01", 100, 1, 0),
+        RunDay("2026-01-02", 0, 19, 0),
+        RunDay("2026-01-03", 2, 1, 8),
+        RunDay("2026-01-04", 4, 2, 1),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("views", "gains"),
+    [((None, None, None), (0, 0, 0)), ((None, 4, 6), (0, 4, 2)), ((10, None, 12), (10, 0, 2))],
+)
+def test_daily_counts_treat_unknown_views_as_zero_without_losing_the_peak(
+    store: PostStore, views: tuple[int | None, ...], gains: tuple[int, ...]
+) -> None:
+    store.add_post(make_post())
+    for number, value in enumerate(views, start=1):
+        store.save_totals("AAA", f"2026-01-0{number}", Totals(value, 0, 0))
+        assert store.stats()[0].totals == Totals(value, 0, 0)
+    assert [day.views for day in store.daily_counts("test", "2026-01-01")] == list(gains)
+
+
+def test_daily_counts_forget_a_peak_replaced_on_the_same_day(store: PostStore) -> None:
+    store.add_post(make_post())
+    store.save_totals("AAA", "2026-01-01", Totals(100, 0, 0))
+    store.save_totals("AAA", "2026-01-01", Totals(40, 0, 0))
+    store.save_totals("AAA", "2026-01-02", Totals(100, 0, 0))
+    assert store.daily_counts("test", "2026-01-01") == [
+        RunDay("2026-01-01", 40, 0, 0),
+        RunDay("2026-01-02", 60, 0, 0),
+    ]
+
+
 def test_connection_closes_on_exit_and_on_failed_initialization(tmp_path: Path) -> None:
     with PostStore(tmp_path / "exit.sqlite3") as opened:
         pass
