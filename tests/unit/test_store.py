@@ -6,7 +6,7 @@ import pytest
 
 from instagram_publisher.constants import POST_TRACK_SECONDS, STORY_LIFETIME_SECONDS
 from instagram_publisher.errors import AppError
-from instagram_publisher.models import PostKind, Reply, Totals
+from instagram_publisher.models import PostKind, Reply, RunDay, Totals
 from instagram_publisher.store import PostStore
 from tests.helpers import NOW, make_post
 
@@ -86,6 +86,42 @@ def test_totals_reject_bad_dates_and_orphans(store: PostStore) -> None:
         store.save_totals("AAA", "2026-1-01", Totals(1, 2, 3))
     with pytest.raises(sqlite3.IntegrityError):
         store.save_totals("missing", "2026-01-01", Totals(1, 2, 3))
+
+
+def test_daily_counts_are_the_gains_between_days(store: PostStore) -> None:
+    store.add_post(make_post())
+    store.save_totals("AAA", "2026-01-01", Totals(5, 1, 0))
+    store.save_totals("AAA", "2026-01-02", Totals(8, 1, 2))
+    store.save_totals("AAA", "2026-01-04", Totals(9, 3, 2))
+    assert store.daily_counts("test", "2026-01-01") == [
+        RunDay("2026-01-01", 5, 1, 0),
+        RunDay("2026-01-02", 3, 0, 2),
+        RunDay("2026-01-04", 1, 2, 0),
+    ]
+
+
+def test_daily_counts_are_never_negative_and_unknown_views_count_as_zero(store: PostStore) -> None:
+    store.add_post(make_post("AAA"))
+    store.add_post(make_post("PHOTO", kind=PostKind.POST))
+    store.save_totals("AAA", "2026-01-01", Totals(5, 3, 1))
+    store.save_totals("AAA", "2026-01-02", Totals(4, 2, 0))
+    store.save_totals("PHOTO", "2026-01-02", Totals(None, 1, 0))
+    # The loss of one post must not reduce the gain of another.
+    assert store.daily_counts("test", "2026-01-02") == [RunDay("2026-01-02", 0, 1, 0)]
+
+
+def test_daily_counts_do_not_recount_totals_from_before_the_limit(store: PostStore) -> None:
+    store.add_post(make_post())
+    store.save_totals("AAA", "2026-01-01", Totals(100, 10, 5))
+    store.save_totals("AAA", "2026-01-02", Totals(101, 12, 5))
+    assert store.daily_counts("test", "2026-01-02") == [RunDay("2026-01-02", 1, 2, 0)]
+
+
+def test_daily_counts_add_up_the_posts_of_one_account(store: PostStore) -> None:
+    for media_id, account in (("AAA", "test"), ("BBB", "test"), ("CCC", "other")):
+        store.add_post(make_post(media_id, account=account))
+        store.save_totals(media_id, "2026-01-01", Totals(1, 2, 3))
+    assert store.daily_counts("test", "2026-01-01") == [RunDay("2026-01-01", 2, 4, 6)]
 
 
 def test_connection_closes_on_exit_and_on_failed_initialization(tmp_path: Path) -> None:

@@ -1,0 +1,129 @@
+import json
+from datetime import datetime
+from http.client import BadStatusLine
+from unittest.mock import patch
+
+import pytest
+from statistics_api_supplier import StatisticsApiClient, SupplierConfig
+from statistics_api_supplier.testing import api_stub
+
+from instagram_publisher.errors import SubmitError
+from instagram_publisher.models import InstagramRun, PostKind, Reply, RunDay, RunPost, Totals
+from instagram_publisher.store import PostStore
+from instagram_publisher.submitter import Submitter, build_run
+from tests.helpers import make_post
+
+FETCHED_AT = "2026-12-22T21:00:00+00:00"
+KEY = "supplier-secret"
+
+
+def at(text: str) -> int:
+    return int(datetime.fromisoformat(f"{text}+00:00").timestamp())
+
+
+def test_run_carries_the_latest_totals_without_any_reply_text(store: PostStore) -> None:
+    store.add_post(make_post(file_path="C:/media/01.jpg", posted_at=at("2026-12-21T19:30:00")))
+    store.save_reply(Reply("R1", "AAA", "private"))
+    store.save_totals("AAA", "2026-12-21", Totals(2, 0, 0))
+    store.save_totals("AAA", "2026-12-22", Totals(5, 1, 1))
+    run = build_run(store, "test", FETCHED_AT)
+    assert run.posts == [
+        RunPost("AAA", PostKind.STORY, "01.jpg", "C:/media/01.jpg", "2026-12-21T19:30:00+00:00", 5, 1, 1)
+    ]
+    assert run.daily == [RunDay("2026-12-21", 2, 0, 0), RunDay("2026-12-22", 3, 1, 1)]
+    assert "private" not in run.to_json()
+
+
+def test_kind_and_unknown_views_are_written_as_the_contract_names_them(store: PostStore) -> None:
+    store.add_post(make_post("STORY", posted_at=at("2026-12-22T10:00:00")))
+    store.add_post(make_post("PHOTO", kind=PostKind.POST, posted_at=at("2026-12-22T11:00:00")))
+    store.save_totals("STORY", "2026-12-22", Totals(0, 0, 0))
+    store.save_totals("PHOTO", "2026-12-22", Totals(None, 3, 0))
+    posts = json.loads(build_run(store, "test", FETCHED_AT).to_json())["posts"]
+    assert [(post["kind"], post["views"]) for post in posts] == [("story", 0), ("post", None)]
+
+
+def test_never_synced_post_is_left_out(store: PostStore) -> None:
+    store.add_post(make_post("UNKNOWN", posted_at=at("2026-12-22T10:00:00")))
+    store.add_post(make_post("SYNCED", posted_at=at("2026-12-22T11:00:00")))
+    store.save_totals("SYNCED", "2026-12-22", Totals(1, 0, 0))
+    assert [post.media_id for post in build_run(store, "test", FETCHED_AT).posts] == ["SYNCED"]
+
+
+def test_days_are_zero_filled_from_the_first_post(store: PostStore) -> None:
+    store.add_post(make_post(posted_at=at("2026-12-20T23:59:59")))
+    store.save_totals("AAA", "2026-12-21", Totals(1, 0, 0))
+    assert build_run(store, "test", FETCHED_AT).daily == [
+        RunDay("2026-12-20", 0, 0, 0),
+        RunDay("2026-12-21", 1, 0, 0),
+        RunDay("2026-12-22", 0, 0, 0),
+    ]
+
+
+def test_withdrawn_like_lowers_its_day_to_zero(store: PostStore) -> None:
+    store.add_post(make_post(posted_at=at("2026-12-22T10:00:00")))
+    store.save_totals("AAA", "2026-12-22", Totals(0, 1, 0))
+    assert build_run(store, "test", FETCHED_AT).daily == [RunDay("2026-12-22", 0, 1, 0)]
+    store.save_totals("AAA", "2026-12-22", Totals(0, 0, 0))
+    assert build_run(store, "test", FETCHED_AT).daily == [RunDay("2026-12-22", 0, 0, 0)]
+
+
+def test_window_is_the_last_30_utc_days(store: PostStore) -> None:
+    store.add_post(make_post("OLD", posted_at=at("2026-11-22T23:59:59")))
+    store.add_post(make_post("FIRST", posted_at=at("2026-11-23T00:00:00")))
+    store.save_totals("OLD", "2026-11-22", Totals(10, 0, 0))
+    store.save_totals("OLD", "2026-11-23", Totals(11, 0, 0))
+    store.save_totals("FIRST", "2026-11-24", Totals(0, 0, 0))
+    run = build_run(store, "test", FETCHED_AT)
+    assert [post.media_id for post in run.posts] == ["FIRST"]
+    assert len(run.daily) == 30
+    # The new view counts although its post is older than the window; the ten earlier ones do not.
+    assert run.daily[0] == RunDay("2026-11-23", 1, 0, 0)
+
+
+def test_post_dated_after_today_is_left_out(store: PostStore) -> None:
+    store.add_post(make_post("LAST", posted_at=at("2026-12-22T23:59:59")))
+    store.add_post(make_post("FUTURE", posted_at=at("2026-12-23T00:00:00")))
+    store.save_totals("LAST", "2026-12-22", Totals(1, 0, 0))
+    store.save_totals("FUTURE", "2026-12-22", Totals(1, 0, 0))
+    assert [post.media_id for post in build_run(store, "test", FETCHED_AT).posts] == ["LAST"]
+
+
+def test_other_accounts_are_left_out(store: PostStore) -> None:
+    store.add_post(make_post(account="other", posted_at=at("2026-12-22T10:00:00")))
+    store.save_totals("AAA", "2026-12-22", Totals(1, 1, 1))
+    assert build_run(store, "test", FETCHED_AT) == InstagramRun(FETCHED_AT, [], [])
+
+
+def test_submit_posts_the_run_with_the_key(store: PostStore) -> None:
+    with api_stub(201, {"stored": True}) as (url, requests):
+        run = Submitter(SupplierConfig(url, KEY), store, "test").submit()
+    (request,) = requests
+    assert request.path == "/api/v1/instagram/runs"
+    headers = {name.lower(): value for name, value in request.headers.items()}
+    assert headers["x-supplier-key"] == KEY
+    assert headers["content-type"] == "application/json"
+    assert request.body == {"fetched_at": run.fetched_at, "posts": [], "daily": []}
+
+
+@pytest.mark.parametrize("status", [401, 403, 422, 429, 500, 503])
+def test_rejected_run_reports_status_and_reason(store: PostStore, status: int) -> None:
+    body = {"error": True, "message": "Refused", "details": {"posts.0.views": "Must be an integer"}}
+    with api_stub(status, body) as (url, requests), pytest.raises(SubmitError) as error:
+        Submitter(SupplierConfig(url, KEY), store, "test").submit()
+    assert len(requests) == 1
+    assert str(status) in str(error.value) and "posts.0.views" in str(error.value)
+    assert KEY not in str(error.value)
+
+
+def test_unreachable_api(store: PostStore) -> None:
+    with api_stub(201, {}) as (url, _):
+        pass  # the port is closed again
+    with pytest.raises(SubmitError):
+        Submitter(SupplierConfig(url, KEY), store, "test").submit()
+
+
+@pytest.mark.parametrize("error", [ConnectionResetError("reset"), BadStatusLine("x")])
+def test_broken_answer_is_a_submit_error(store: PostStore, error: Exception) -> None:
+    with patch.object(StatisticsApiClient, "submit_run", side_effect=error), pytest.raises(SubmitError):
+        Submitter(SupplierConfig("http://api.test", KEY), store, "test").submit()

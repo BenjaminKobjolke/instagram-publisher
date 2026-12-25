@@ -12,6 +12,7 @@ requires-python = ">=3.11,<3.13"
 dependencies = [
     "aiograpi>=2.1.25",
     "pydantic>=2.12.5",
+    "statistics-api-supplier-library",
 ]
 
 [project.scripts]
@@ -26,12 +27,13 @@ dev = [
     "pytest>=9.2.0",
     "pytest-timeout>=2.4.0",
     "ruff>=0.17.8",
+    "statistics-api-supplier-library[testing]>=0.1.0",
 ]
 
 [tool.ruff]
 target-version = "py311"
 line-length = 120
-extend-exclude = ["*.md"]
+extend-exclude = ["*.md", "contract"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I"]
@@ -48,4 +50,7 @@ ignore_missing_imports = true
 testpaths = ["tests"]
 pythonpath = ["."]
 timeout = 120
+
+[tool.uv.sources]
+statistics-api-supplier-library = { path = "../../Intern/statistics-api-supplier-library", editable = true }
 

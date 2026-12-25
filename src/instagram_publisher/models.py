@@ -1,7 +1,8 @@
 """Typed records shared by Instagram storage and command operations."""
 
+import json
 import re
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Any, assert_never
@@ -107,6 +108,38 @@ class PostStats:
     post: Post
     totals: Totals | None
     reply_texts: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class RunPost:
+    media_id: str
+    kind: PostKind
+    file_name: str
+    file_path: str
+    posted_at: str
+    views: int | None  # None: Instagram reports none
+    likes: int
+    replies: int
+
+
+@dataclass(frozen=True)
+class RunDay:
+    date: str
+    views: int
+    likes: int
+    replies: int
+
+
+@dataclass(frozen=True)
+class InstagramRun:
+    """Body of POST /api/v1/instagram/runs; the field names of these three classes are the wire format."""
+
+    fetched_at: str
+    posts: list[RunPost]
+    daily: list[RunDay]
+
+    def to_json(self) -> str:
+        return json.dumps(asdict(self))
 
 
 def parse_media_id(raw: Any) -> str:

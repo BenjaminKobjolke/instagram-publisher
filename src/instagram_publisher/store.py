@@ -8,7 +8,7 @@ from types import TracebackType
 from typing import cast
 
 from instagram_publisher.errors import AppError
-from instagram_publisher.models import Post, PostKind, PostStats, Reply, Totals
+from instagram_publisher.models import Post, PostKind, PostStats, Reply, RunDay, Totals
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS posts (
@@ -130,3 +130,21 @@ class PostStore:
             reply_texts = tuple(json.loads(replies_json)) if replies_json is not None else ()
             results.append(PostStats(post, totals, reply_texts))
         return results
+
+    def daily_counts(self, account: str, since: str) -> list[RunDay]:
+        """Sum the gains of all posts per UTC day from since (YYYY-MM-DD) on; days without a sync are missing."""
+        # A gain is never below 0: a withdrawn like would otherwise give a negative day.
+        # shortcut: a counter that drops and recovers on a later day is counted again; compare with the highest
+        # earlier value if Instagram turns out to report such drops.
+        rows = self._db.execute(
+            "WITH gains AS (SELECT day, "
+            "MAX(COALESCE(views, 0) - LAG(COALESCE(views, 0), 1, 0) OVER by_day, 0) AS views, "
+            "MAX(likes - LAG(likes, 1, 0) OVER by_day, 0) AS likes, "
+            "MAX(replies - LAG(replies, 1, 0) OVER by_day, 0) AS replies "
+            "FROM totals JOIN posts USING (media_id) WHERE account = ? "
+            "WINDOW by_day AS (PARTITION BY media_id ORDER BY day)) "
+            # Limited only here: the first day of the window needs the row before it.
+            "SELECT day, SUM(views), SUM(likes), SUM(replies) FROM gains WHERE day >= ? GROUP BY day ORDER BY day",
+            (account, since),
+        )
+        return [RunDay(*row) for row in rows]
