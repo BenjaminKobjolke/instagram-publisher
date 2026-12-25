@@ -1,9 +1,9 @@
-"""SQLite storage for Instagram posts, story replies, and daily totals."""
+"""SQLite storage for Instagram posts, story replies, daily totals, and reposts."""
 
 import json
 import sqlite3
 from collections.abc import Sequence
-from dataclasses import astuple, fields, replace
+from dataclasses import asdict, astuple, fields, replace
 from datetime import date
 from pathlib import Path
 from types import TracebackType
@@ -11,7 +11,7 @@ from typing import Any, cast
 
 from instagram_publisher.account_history import AccountHistory
 from instagram_publisher.errors import AppError
-from instagram_publisher.models import Post, PostKind, PostStats, Reply, RunDay, Totals
+from instagram_publisher.models import Post, PostKind, PostStats, Reply, Repost, RepostKind, RunDay, Totals
 from instagram_publisher.store_schema import prepare_schema
 
 _POST_FIELDS = tuple(field.name for field in fields(Post))
@@ -83,6 +83,21 @@ class PostStore:
                 "ON CONFLICT (media_id, day) DO UPDATE SET views=excluded.views, "
                 "likes=excluded.likes, replies=excluded.replies",
                 (media_id, day, totals.views, totals.likes, totals.replies),
+            )
+
+    def last_reposted_at(self, account_id: str, kind: RepostKind, code: str) -> int | None:
+        row = self._db.execute(
+            "SELECT reposted_at FROM reposts WHERE account_id = ? AND kind = ? AND code = ?", (account_id, kind, code)
+        ).fetchone()
+        return cast(int, row[0]) if row else None
+
+    def save_repost(self, repost: Repost) -> None:
+        with self._db:
+            self._db.execute(
+                "INSERT INTO reposts (account_id, kind, code, reposted_at) "
+                "VALUES (:account_id, :kind, :code, :reposted_at) "
+                "ON CONFLICT (account_id, kind, code) DO UPDATE SET reposted_at = excluded.reposted_at",
+                asdict(repost),
             )
 
     def stats(self, account_id: str | None = None) -> list[PostStats]:

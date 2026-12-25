@@ -3,6 +3,7 @@
 import json
 import re
 from dataclasses import asdict, dataclass
+from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Any, assert_never
@@ -47,6 +48,27 @@ class PostKind(StrEnum):
                 return POST_MAX_VIDEO_SECONDS
             case unexpected:
                 assert_never(unexpected)
+
+
+class RepostKind(StrEnum):
+    """How an existing post is shared."""
+
+    REPOST = "repost"
+    STORY = "story"
+
+    @property
+    def past_tense(self) -> str:
+        match self:
+            case RepostKind.REPOST:
+                return "reposted"
+            case RepostKind.STORY:
+                return "shared to story"
+            case unexpected:
+                assert_never(unexpected)
+
+
+def format_local_time(seconds: int) -> str:
+    return datetime.fromtimestamp(seconds).strftime("%Y-%m-%d %H:%M")
 
 
 def normalize_username(name: str) -> str:
@@ -107,6 +129,16 @@ class Post:
     sha256: str
     posted_at: int
     account_id: str | None  # None only for old posts: nobody has confirmed yet whose they are
+
+
+@dataclass(frozen=True)
+class Repost:
+    """One row of the reposts table; the field names are its columns."""
+
+    account_id: str
+    kind: RepostKind
+    code: str  # the short code in the link of the post
+    reposted_at: int
 
 
 @dataclass(frozen=True)

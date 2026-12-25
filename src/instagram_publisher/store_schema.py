@@ -1,11 +1,11 @@
-"""Creates the database tables and upgrades databases from before posts had an account number."""
+"""Creates the database tables and upgrades databases from earlier versions."""
 
 import sqlite3
 from contextlib import closing
 
 from instagram_publisher.errors import AppError
 
-# The tables as they were before the upgrade. Never change them: they are how an old database is recognized.
+# The tables of the first version. Never change any of the statements: they are how an old database is recognized.
 _LEGACY_STATEMENTS = (
     """
     CREATE TABLE posts (
@@ -43,6 +43,19 @@ _UPGRADE_STATEMENTS = (
     "ALTER TABLE posts ADD COLUMN account_id TEXT REFERENCES accounts(account_id)",
     "CREATE INDEX posts_account_id ON posts(account_id)",
 )
+_REPOST_STATEMENTS = (
+    """
+    CREATE TABLE reposts (
+        account_id TEXT NOT NULL REFERENCES accounts(account_id),
+        kind TEXT NOT NULL,
+        code TEXT NOT NULL,
+        reposted_at INTEGER NOT NULL,
+        PRIMARY KEY (account_id, kind, code)
+    )
+    """,
+)
+_ACCOUNT_STATEMENTS = _LEGACY_STATEMENTS + _UPGRADE_STATEMENTS
+_ALL_STATEMENTS = _ACCOUNT_STATEMENTS + _REPOST_STATEMENTS
 
 _Tables = dict[str, tuple[list[tuple[object, ...]], list[tuple[object, ...]]]]
 
@@ -64,12 +77,10 @@ def prepare_schema(db: sqlite3.Connection) -> None:
 
 def _missing_statements(db: sqlite3.Connection) -> tuple[str, ...]:
     tables = _tables(db)
-    if not tables:
-        return _LEGACY_STATEMENTS + _UPGRADE_STATEMENTS
-    if tables == _tables_after(_LEGACY_STATEMENTS + _UPGRADE_STATEMENTS):
-        return ()
-    if tables == _tables_after(_LEGACY_STATEMENTS):
-        return _UPGRADE_STATEMENTS
+    # The current version first, then the earlier ones, down to an empty database.
+    for done in (_ALL_STATEMENTS, _ACCOUNT_STATEMENTS, _LEGACY_STATEMENTS, ()):
+        if tables == _tables_after(done):
+            return _ALL_STATEMENTS[len(done) :]
     raise AppError("The database has an unknown schema; select a new DB_PATH.")
 
 

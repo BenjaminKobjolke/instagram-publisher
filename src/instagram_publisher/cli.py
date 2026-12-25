@@ -1,4 +1,4 @@
-"""Command line for the Instagram login, publishing, and collecting, showing and submitting statistics."""
+"""Command line for the Instagram login, publishing, reposting, and collecting, showing and submitting statistics."""
 
 import argparse
 import io
@@ -7,7 +7,6 @@ import sqlite3
 import sys
 import unicodedata
 from collections.abc import Iterable, Sequence
-from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
 
@@ -17,8 +16,9 @@ from instagram_publisher.collector import Collector
 from instagram_publisher.constants import ENV_IG_USERNAME, ENV_STATISTICS_API_KEY, ENV_STATISTICS_API_URL, POLL_SECONDS
 from instagram_publisher.errors import AppError, ConfigError
 from instagram_publisher.instagram_client import InstagramClient
-from instagram_publisher.models import PostKind, SelectedFile
+from instagram_publisher.models import PostKind, RepostKind, SelectedFile, format_local_time
 from instagram_publisher.publisher import Publisher
+from instagram_publisher.reposter import Reposter, post_code
 from instagram_publisher.settings import DEFAULT_LOG_LEVEL, Settings
 from instagram_publisher.store import PostStore
 from instagram_publisher.submitter import Submitter
@@ -38,6 +38,7 @@ class Command(StrEnum):
     LOGIN = "login"
     LINK_HISTORY = "link-history"
     PUBLISH = "publish"
+    REPOST = "repost"
     SYNC = "sync"
     LISTEN = "listen"
     SUBMIT = "submit"
@@ -46,7 +47,8 @@ class Command(StrEnum):
 def create_argument_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="instagram-publisher",
-        description="Log in to Instagram, publish images and videos, and collect, show and submit statistics.",
+        description="Log in to Instagram, publish images and videos, share existing posts, "
+        "and collect, show and submit statistics.",
     )
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser(Command.STATS, help="print the latest recorded totals for each post")
@@ -80,6 +82,17 @@ def create_argument_parser() -> argparse.ArgumentParser:
         "--caption", help="text for --as post; a text file with the same name next to a file replaces it"
     )
     publish.add_argument("--dry-run", action="store_true", help="list the files without contacting Instagram")
+    repost = commands.add_parser(Command.REPOST, help="share an existing post or Reel of any account")
+    repost.add_argument("url", help="link to the post or Reel, without the part from the ? on")
+    repost.add_argument(
+        "--as",
+        dest="kind",
+        choices=[kind.value for kind in RepostKind],
+        default=RepostKind.REPOST.value,
+        help="repost it like the button in the app (default) or show it in your story",
+    )
+    repost.add_argument("--dry-run", action="store_true", help="check the link without contacting Instagram")
+    repost.add_argument("--again", action="store_true", help="share it even if this tool already did")
     commands.add_parser(Command.SYNC, help="read the views, likes and replies of live stories and posts once")
     commands.add_parser(
         Command.LISTEN, help=f"repeat sync every {POLL_SECONDS // 60} minutes until Ctrl-C; submit hourly if configured"
@@ -103,7 +116,7 @@ def _is_emoji_only(text: str) -> bool:
 
 def _stats(store: PostStore) -> int:
     for entry in store.stats():
-        posted_at = datetime.fromtimestamp(entry.post.posted_at).strftime("%Y-%m-%d %H:%M")
+        posted_at = format_local_time(entry.post.posted_at)
         kind = entry.post.kind.value
         name = Path(entry.post.file_path).name
         line = f"{posted_at}  {kind:<5}  {name}"
@@ -169,6 +182,20 @@ def _publish(publisher: Publisher, args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _repost(reposter: Reposter, args: argparse.Namespace) -> int:
+    code, kind = post_code(args.url), RepostKind(args.kind)
+    if args.dry_run:
+        line = f"{kind.value}  {code}"
+        earlier = reposter.preview(code, kind)
+        if earlier is not None:
+            line += f"  (already shared on {format_local_time(earlier)})"
+        print(line)
+        return EXIT_OK
+    author = reposter.repost(code, kind, args.again)
+    print(f"{kind.past_tense}  {code}  by {author}")
+    return EXIT_OK
+
+
 def _sync(collector: Collector) -> int:
     result = collector.sync()
     print(f"{result.synced} media updated, {result.failed} failed")
@@ -206,6 +233,8 @@ def _run(args: argparse.Namespace, settings: Settings) -> int:
                 return _login(client, store, args.code)
             if args.command == Command.PUBLISH:
                 return _publish(Publisher(client, store, settings), args)
+            if args.command == Command.REPOST:
+                return _repost(Reposter(client, store, settings), args)
             if args.command == Command.SYNC:
                 return _sync(Collector(client, store, settings))
             if args.command == Command.LISTEN:

@@ -14,7 +14,7 @@ class InstagramError(AppError):
 
 
 class PublishError(AppError):
-    """Files could not be selected or posted."""
+    """Files or links could not be selected, posted or shared."""
 
 
 class SubmitError(AppError):

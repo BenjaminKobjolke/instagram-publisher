@@ -23,6 +23,10 @@ VIDEO_SIZE_FACTOR = 0.9
 MAX_CAPTION_CHARS = 2200
 PROGRESS_SECONDS = 10
 
+INSTAGRAM_HOSTS = frozenset({"instagram.com", "www.instagram.com", "m.instagram.com"})
+# Links to private posts have a longer code; aiograpi also reads only this part.
+SHORT_CODE_CHARS = 11
+
 STORY_LIFETIME_SECONDS = 24 * 60 * 60
 POST_TRACK_SECONDS = 30 * 24 * 60 * 60
 

@@ -43,6 +43,7 @@ from instagram_publisher.models import (
     AccountIdentity,
     PostKind,
     Reply,
+    RepostKind,
     StoryCounts,
     Totals,
     Upload,
@@ -70,6 +71,9 @@ ERROR_MESSAGES: tuple[tuple[tuple[type[Exception], ...], str], ...] = (
         "Instagram asks to wait. Try again later",
     ),
 )
+
+# What aiograpi raises when an answer does not have the shape it expects.
+MALFORMED_ANSWER = (LookupError, TypeError, AttributeError)
 
 
 def _describe(error: Exception) -> str:
@@ -165,6 +169,42 @@ class InstagramClient:
         # aiograpi prints its video analysis, which would mix with the results of the command.
         with redirect_stdout(io.StringIO()):
             return str(self._run(operation).pk)
+
+    def repost(self, code: str, kind: RepostKind) -> str:
+        """Share the post with this short code once and return the name of its author."""
+        media = self._find_media(code)
+        operation: Coroutine[Any, Any, Any]
+        match kind:
+            case RepostKind.REPOST:
+                operation = self._api.media_note_create(media.id)
+            case RepostKind.STORY:
+                operation = self._api.media_share_to_story(media.id)
+            case unexpected:
+                assert_never(unexpected)
+        try:
+            with redirect_stdout(io.StringIO()):
+                answer = self._run(operation)
+            share_id = answer["id"] if kind is RepostKind.REPOST else answer.pk
+            problem = "" if share_id else "Instagram did not confirm it"
+        except MALFORMED_ANSWER:
+            problem = "Instagram sent an unusable answer"
+        except InstagramError as error:
+            problem = str(error)
+        if problem:
+            raise InstagramError(f"{problem}. It may be online anyway, so check Instagram before you run repost again")
+        AppLogger.info("Shared on Instagram", code=code, kind=kind.value, share_id=share_id)
+        return str(media.user.username)
+
+    def _find_media(self, code: str) -> Media:
+        pk = self._api.media_pk_from_code(code)
+        try:
+            media: Media = self._run(self._api.media_info_v1(pk))
+            usable = media.user.username and media.id == f"{pk}_{media.user.pk}"
+        except MALFORMED_ANSWER:
+            usable = False
+        if not usable:
+            raise InstagramError("Instagram sent no usable details of the post")
+        return media
 
     def story_counts(self, media_id: str) -> StoryCounts:
         # Instagram provides neither a total count nor a time per viewer, so the whole list is read and counted.
