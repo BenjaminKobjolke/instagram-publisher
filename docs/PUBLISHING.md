@@ -116,8 +116,21 @@ limit follows from the length, so that the copy stays below 100 MB.
 ### Why the numbers are totals per day
 
 Instagram gives only the current total and no time per view or like. The tool therefore stores one row per post and day
-with the totals so far. A later round on the same day replaces the row. The increase of a day is the difference to the
-row before. A day starts at midnight UTC.
+with the totals so far. A later round on the same day replaces the row. A day starts at midnight UTC.
+
+The increase of a day is what exceeds the highest value of any earlier day. It is worked out for each post, and for
+views, likes and replies separately. A number that drops and recovers is therefore not counted twice:
+
+| | Day 1 | Day 2 | Day 3 | Day 4 |
+|---|---|---|---|---|
+| Total | 100 | 0 | 100 | 105 |
+| Increase | 100 | 0 | 0 | 5 |
+
+- **Withdrawn likes and deleted comments:** Instagram gives only the total, so new ones that replace them do not count
+  until the total passes its earlier peak.
+- **A number that was once too high** hides later increases until the total passes it.
+- **Only the last reading of each day is kept.** A higher one earlier on the same day is forgotten.
+- **Unknown views** count as 0.
 
 `stats` shows the newest row of each post. Rows stay in the database after a post is no longer live.
 

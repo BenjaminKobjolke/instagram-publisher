@@ -50,8 +50,13 @@ The API accepts 60 submissions per hour per network address, shared with all oth
   can be later than the day it happened when neither `sync` nor `listen` was running.
 - Days without gains are sent as zeros, from the first post on. This lets a withdrawn like lower a day that was already
   sent.
-- If Instagram reports a number too low and corrects it on a later day, `daily` counts the recovered part twice. The
-  totals in `posts` stay correct.
+- A gain is what exceeds the highest value of any earlier day, for each post and for views, likes and replies
+  separately. Totals of 100, 0, 100 and 105 give gains of 100, 0, 0 and 5. A like that is withdrawn and given again on a
+  later day does not count again. For the limits of this rule, see
+  [PUBLISHING.md](PUBLISHING.md#why-the-numbers-are-totals-per-day).
+- The totals in `posts` are always the latest reading, so they can fall.
+- Each run calculates its 30 days again from the local database. Days before that are not sent again and keep the figures
+  they had.
 - **`file_path` is the complete local path. Everyone who may see the supplier in the dashboard can read it.**
 - Reply texts, captions, viewers, senders and the Instagram login are never sent.
 
