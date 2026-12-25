@@ -11,12 +11,14 @@ from instagram_publisher.constants import (
     POLL_SECONDS,
     POST_TRACK_SECONDS,
     STORY_LIFETIME_SECONDS,
+    SUBMIT_SECONDS,
 )
-from instagram_publisher.errors import InstagramError
+from instagram_publisher.errors import InstagramError, SubmitError
 from instagram_publisher.instagram_client import InstagramClient
-from instagram_publisher.models import PostKind, Reply, StoryCounts, SyncResult, Totals
+from instagram_publisher.models import InstagramRun, PostKind, Reply, StoryCounts, SyncResult, Totals
 from instagram_publisher.settings import Settings
 from instagram_publisher.store import PostStore
+from instagram_publisher.submitter import Submitter
 from tests.helpers import NOW, make_post
 
 DAY_SECONDS = 24 * 60 * 60
@@ -191,3 +193,74 @@ def test_listen_can_be_interrupted_while_it_waits(collector: Collector, client: 
     with pytest.raises(KeyboardInterrupt):
         collector.listen()
     client.login.assert_called_once_with()
+
+
+@pytest.fixture
+def submitter() -> MagicMock:
+    mock = MagicMock(spec=Submitter)
+    mock.submit.return_value = InstagramRun("2027-01-15T08:00:00+00:00", [], [])
+    return mock
+
+
+@pytest.fixture
+def waited(monkeypatch: pytest.MonkeyPatch, sleep: MagicMock) -> list[int]:
+    """The seconds waited so far; the clock moves only while the collector waits."""
+    seconds = [0]
+
+    def wait(duration: int) -> None:
+        seconds[0] += duration
+
+    sleep.side_effect = wait
+    monkeypatch.setattr("instagram_publisher.collector.time.monotonic", lambda: 1000.0 + seconds[0])
+    return seconds
+
+
+def test_listen_submits_after_the_first_sync_and_then_hourly(
+    client: MagicMock, store: PostStore, settings: Settings, submitter: MagicMock, sleep: MagicMock, waited: list[int]
+) -> None:
+    submitted: list[tuple[int, int]] = []
+    result = submitter.submit.return_value
+
+    def submit() -> InstagramRun:
+        submitted.append((waited[0], client.login.call_count))
+        assert isinstance(result, InstagramRun)
+        return result
+
+    submitter.submit.side_effect = submit
+    client.login.side_effect = ["test_user"] * 9 + [KeyboardInterrupt]
+    with pytest.raises(KeyboardInterrupt):
+        Collector(client, store, settings, submitter).listen()
+    assert [seconds for seconds, _ in submitted] == [0, SUBMIT_SECONDS, 2 * SUBMIT_SECONDS]
+    assert submitted[0][1] == 1
+    # Submitting does not lengthen the single waits, between which Windows delivers Ctrl-C.
+    assert {wait.args for wait in sleep.call_args_list} == {(MAX_WAIT_SECONDS,)}
+
+
+@pytest.mark.usefixtures("waited")
+def test_failed_submit_does_not_stop_listen(
+    client: MagicMock, store: PostStore, settings: Settings, submitter: MagicMock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    AppLogger.configure("INFO")
+    submitter.submit.side_effect = SubmitError("API down")
+    client.login.side_effect = ["test_user", "test_user", KeyboardInterrupt]
+    with pytest.raises(KeyboardInterrupt):
+        Collector(client, store, settings, submitter).listen()
+    # Not repeated before the hour is over.
+    submitter.submit.assert_called_once_with()
+    assert client.login.call_count == 3
+    log = capsys.readouterr().err
+    assert "API down" in log
+    assert "Statistics submitted" not in log
+
+
+@pytest.mark.usefixtures("waited")
+def test_listen_without_a_submitter_says_so_once(
+    collector: Collector, client: MagicMock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    AppLogger.configure("INFO")
+    client.login.side_effect = ["test_user", "test_user", KeyboardInterrupt]
+    with pytest.raises(KeyboardInterrupt):
+        collector.listen()
+    log = capsys.readouterr().err
+    assert log.count("nothing will be submitted") == 1
+    assert "Statistics submitted" not in log

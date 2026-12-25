@@ -6,6 +6,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from instagram_publisher.constants import ENV_STATISTICS_API_KEY, ENV_STATISTICS_API_URL
 from instagram_publisher.instagram_client import InstagramClient
 from instagram_publisher.publisher import Publisher
 from instagram_publisher.settings import Settings
@@ -30,6 +31,8 @@ def set_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Callable[[], Pat
 
     def apply() -> Path:
         db_path = tmp_path / "cli.sqlite3"
+        for key in (ENV_STATISTICS_API_URL, ENV_STATISTICS_API_KEY):
+            monkeypatch.delenv(key, raising=False)  # never submit to a real API
         monkeypatch.setenv("DB_PATH", str(db_path))
         monkeypatch.setenv("IG_USERNAME", "test_user")
         monkeypatch.setenv("IG_PASSWORD", "test_password")

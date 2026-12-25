@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import pytest
+from statistics_api_supplier import SupplierConfig
 
 from instagram_publisher.errors import ConfigError
 from instagram_publisher.settings import Settings
@@ -11,6 +12,7 @@ REQUIRED = {
     "IG_PASSWORD": "test_password",
     "SESSION_PATH": "session.json",
 }
+STATISTICS = {"IGP_STATISTICS_API_URL": "http://api.test/", "IGP_STATISTICS_API_KEY": "supplier-secret"}
 
 
 def test_from_env_strips_values_and_defaults_the_log_level() -> None:
@@ -40,3 +42,25 @@ def test_log_level_is_case_insensitive(level: str) -> None:
 def test_invalid_log_level_is_named() -> None:
     with pytest.raises(ConfigError, match="LOG_LEVEL"):
         Settings.from_env(REQUIRED | {"LOG_LEVEL": "LOUD"})
+
+
+def test_statistics_api_settings() -> None:
+    settings = Settings.from_env(REQUIRED | STATISTICS)
+    assert settings.statistics_api == SupplierConfig("http://api.test", "supplier-secret")
+    assert "supplier-secret" not in repr(settings)
+
+
+@pytest.mark.parametrize("env", [{}, dict.fromkeys(STATISTICS, " ")])
+def test_without_statistics_api_settings_nothing_is_submitted(env: dict[str, str]) -> None:
+    assert Settings.from_env(REQUIRED | env).statistics_api is None
+
+
+@pytest.mark.parametrize("key", STATISTICS)
+def test_half_configured_statistics_api_is_an_error(key: str) -> None:
+    with pytest.raises(ConfigError, match=f"^{key} is not set"):
+        Settings.from_env(REQUIRED | STATISTICS | {key: ""})
+
+
+def test_statistics_api_url_needs_a_scheme() -> None:
+    with pytest.raises(ConfigError, match="^IGP_STATISTICS_API_URL must start with http"):
+        Settings.from_env(REQUIRED | STATISTICS | {"IGP_STATISTICS_API_URL": "api.test"})
