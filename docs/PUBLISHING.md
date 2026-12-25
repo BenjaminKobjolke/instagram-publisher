@@ -12,7 +12,7 @@ Not everything here has been seen with a real account yet, see [Not yet confirme
 | `login` | Once | A login, or a check of the saved session | Session file, `accounts` |
 | `link-history --from OLD_NAME` | Once | Nothing | Nothing; with `--apply` the account number in `posts` |
 | `publish <path>` | Until all files are posted | A login, then one upload per file | Session file, `accounts`, `posts` |
-| `repost <link>` | Once | A login, then the details of the post and one share | Session file, `accounts`, `reposts` |
+| `repost <link or file>` | Once | A login, then the details of the post and one share | Session file, `accounts`, `reposts` |
 | `sync` | Once | A login, then viewers and chats for stories, the newest own posts for feed posts | Session file, `accounts`, `replies`, `totals` |
 | `listen` | Until Ctrl-C | The same as `sync`, every 15 minutes | The same as `sync` |
 | `stats` | Once | Nothing, reads the database only | Nothing |
@@ -65,7 +65,7 @@ Each step is logged, with the elapsed time every 10 seconds while a file is bein
 
 ## Reposting
 
-`repost <link>` shares an existing post or Reel that Instagram lets the account share. Its author stays credited.
+`repost <link or file>` shares an existing post or Reel that Instagram lets the account share. Its author stays credited.
 
 | Option | Result | Output |
 |---|---|---|
@@ -75,6 +75,8 @@ Each step is logged, with the elapsed time every 10 seconds while a file is bein
 
 1. Read the short code from the link. Links with `/p/`, `/reel/`, `/reels/` and `/tv/` work, also with a user name before
    that part. Share links (`/share/…`) do not: open them in a browser and copy the address they lead to.
+   For an existing file, the code is taken from the name instead, where yt-dlp puts it: 11 characters in brackets right
+   before the extension, as in `Video by jamesclear [DhHpkwuNMXD].mp4`. The file itself is not read or uploaded.
 2. Log in.
 3. Stop if this tool already shared the post the same way from this account. `--again` skips this check.
 4. Look up the post, share it once and remember the time.
@@ -82,6 +84,8 @@ Each step is logged, with the elapsed time every 10 seconds while a file is bein
 `--dry-run` does only step 1 and shows an earlier share, for example `(already shared on 2026-12-25 14:30)`. For that it
 uses the account that last confirmed the name in `IG_USERNAME`.
 
+- **Use only files that were downloaded from Instagram.** IDs of YouTube videos look the same, so the tool cannot tell
+  them apart. Such a file normally ends with `MediaNotFound`.
 - **Delete everything from the `?` on in the link.** Windows splits the command at an `&`, even in quotes, before
   `start.bat` starts. The post is then shared, but Windows runs the rest of the link as a command, prints an error such as
   `'igsh' is not recognized` and returns exit code 1.
@@ -301,10 +305,11 @@ SQLite file at `DB_PATH`. The tool upgrades a database from its own earlier vers
 | `Nothing was posted. Fix or remove these files` | Convert, shorten or remove the named files, then run `publish` again |
 | `videos need ffmpeg and ffprobe` | Install ffmpeg, open a new terminal and check that both start |
 | `Stopped at …` | See [Publishing](#publishing): check in Instagram before you run `publish` again |
-| `Not a link to an Instagram post or Reel` | Copy the link of a single post. Links to profiles, stories and other sites do not work. |
+| `Not a link to an Instagram post or Reel, and not a file` | Copy the link of a single post. Links to profiles, stories and other sites do not work. For a file, check the path. |
+| `The file name does not end with the ID of an Instagram post in brackets` | The file was renamed or not downloaded with yt-dlp. Use the link of the post instead. |
 | `Share links are not supported` | Open the link in a browser and copy the address it leads to |
 | `… was already reposted on …`, `… was already shared to story on …` | This tool shared the post before, and nothing was shared now. Add `--again` to do it anyway. |
-| `MediaNotFound: …` | The post was deleted, or your account may not see it. Nothing was shared. |
+| `MediaNotFound: …` | The post was deleted, your account may not see it, or the file was not downloaded from Instagram. Nothing was shared. |
 | `Instagram sent no usable details of the post` | Nothing was shared. Try again later. If it stays, update aiograpi with `update.bat`. |
 | `… It may be online anyway` after `repost` | See [Reposting](#reposting): check in Instagram before you run `repost` again |
 | `… but the tool could not remember it` | The post **was** shared. Do not run `repost` again, and check whether the file at `DB_PATH` can be written. |
@@ -333,7 +338,7 @@ These points are assumptions in the code. No run with a real account has confirm
 - Several images in one post (carousels)
 - Stickers, links and mentions in stories, except the shared post of `repost --as story`
 - Statistics of shared posts
-- Text on a repost, another background or sticker position, undoing a repost, several links at once
+- Text on a repost, another background or sticker position, undoing a repost, several links or files at once
 - Recognizing reposts that were made in the app
 - A proxy setting
 - Two-factor codes generated from a stored seed

@@ -59,6 +59,7 @@ start.bat publish "D:\path\to\media\beach.jpg" --as post --caption "At the beach
 start.bat repost "https://www.instagram.com/reel/DhHpkwuNMXD/" --dry-run
 start.bat repost "https://www.instagram.com/reel/DhHpkwuNMXD/"
 start.bat repost "https://www.instagram.com/reel/DhHpkwuNMXD/" --as story
+start.bat repost "D:\path\to\media\Video by jamesclear [DhHpkwuNMXD].mp4"
 start.bat sync
 start.bat listen
 start.bat stats
@@ -70,7 +71,7 @@ start.bat submit
 | `login` | Logs in, saves the session and the account number, and prints `logged in as <name>`. `--code <code>` passes a two-factor code. If Instagram sends a code by SMS or email, the command asks for it. No other command ever prompts. |
 | `link-history --from OLD_NAME` | Shows which old posts would be linked to the account in `IG_USERNAME`. `--apply` links them. Does not contact Instagram. |
 | `publish <path>` | Posts a single jpg, jpeg, png or mp4 file, or all of them in a folder one after another, in filename order. Without options they become stories. `--as post` posts to the feed instead, where videos become Reels. `--caption <text>` sets the text of feed posts. `--dry-run` only lists the files and does not contact Instagram. |
-| `repost <link>` | Shares an existing post or Reel of any account, with its author credited. Without options it is reposted, like with the Repost button in the app. `--as story` shows it in your story instead. If this tool already shared the post the same way, the command stops; `--again` shares it anyway. `--dry-run` only checks the link and does not contact Instagram. |
+| `repost <link or file>` | Shares an existing post or Reel of any account, with its author credited. For a file downloaded with yt-dlp, it shares the original post, whose ID is in brackets at the end of the file name. Without options it is reposted, like with the Repost button in the app. `--as story` shows it in your story instead. If this tool already shared the post the same way, the command stops; `--again` shares it anyway. `--dry-run` only checks the link or file name and does not contact Instagram. |
 | `sync` | Updates the views, likes and replies of stories from the last 24 hours and feed posts from the last 30 days once. |
 | `listen` | Repeats `sync` every 15 minutes until you press Ctrl-C. Submits to statistics-api every hour if configured. |
 | `stats` | Prints the latest recorded views, likes and replies per post, oldest first, without contacting Instagram. |
