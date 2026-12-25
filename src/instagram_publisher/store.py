@@ -34,8 +34,8 @@ CREATE TABLE IF NOT EXISTS totals (
     PRIMARY KEY (media_id, day)
 );
 """
-_POST_COLUMNS = "media_id, account, kind, file_path, sha256, posted_at"
-_EXPECTED_POST_COLUMNS = ("media_id", "account", "kind", "file_path", "sha256", "posted_at")
+_POST_COLUMN_NAMES = ("media_id", "account", "kind", "file_path", "sha256", "posted_at")
+_POST_COLUMNS = ", ".join(_POST_COLUMN_NAMES)
 
 
 class PostStore:
@@ -44,8 +44,8 @@ class PostStore:
         try:
             self._db.execute("PRAGMA foreign_keys = ON")
             columns = self._db.execute("PRAGMA table_info(posts)").fetchall()
-            if columns and tuple(row[1] for row in columns) != _EXPECTED_POST_COLUMNS:
-                raise AppError("This database uses the old WhatsApp schema; select a new DB_PATH.")
+            if columns and tuple(row[1] for row in columns) != _POST_COLUMN_NAMES:
+                raise AppError("The database has an unknown schema; select a new DB_PATH.")
             self._db.executescript(_SCHEMA)
         except (sqlite3.Error, AppError):
             self._db.close()

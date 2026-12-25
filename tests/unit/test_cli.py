@@ -100,7 +100,7 @@ def test_missing_path_and_legacy_database_return_one(
     assert main(["stats"]) == 1
     captured = capsys.readouterr()
     assert captured.out == ""
-    assert "old WhatsApp schema" in captured.err
+    assert "unknown schema" in captured.err
 
 
 def test_unusable_database_returns_one(db_path: Path) -> None:
