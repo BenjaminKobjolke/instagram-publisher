@@ -1,20 +1,17 @@
 import subprocess
 import sys
-import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import MagicMock, create_autospec, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
 from instagram_publisher.cli import main
 from instagram_publisher.errors import InstagramError
-from instagram_publisher.instagram_client import InstagramClient
-from instagram_publisher.models import InstagramRun, PostKind, RunDay, StoryCounts
+from instagram_publisher.models import PostKind
 from instagram_publisher.store import PostStore
-from instagram_publisher.submitter import Submitter
-from tests.helpers import TEST_ACCOUNT, make_files, make_post, open_store, query, run_sql
+from tests.helpers import TEST_ACCOUNT, make_files, query, run_sql
 
 ACCOUNTS = "SELECT account_id, username FROM accounts"
 
@@ -51,15 +48,11 @@ def test_other_commands_are_not_available(argv: list[str]) -> None:
 
 
 @pytest.fixture
-def client() -> Iterator[MagicMock]:
-    """The client the CLI opens; nothing in these tests reaches Instagram."""
-    opened: MagicMock = create_autospec(InstagramClient, instance=True)
-    opened.__enter__.return_value = opened
-    opened.__exit__.return_value = None
-    opened.login.return_value = "Test_User"
-    opened.verified_account = replace(TEST_ACCOUNT, username="Test_User")
-    with patch("instagram_publisher.cli.InstagramClient", autospec=True, return_value=opened):
-        yield opened
+def client(cli_client: MagicMock) -> MagicMock:
+    """Signed in with capitals, which Instagram ignores in names."""
+    cli_client.login.return_value = "Test_User"
+    cli_client.verified_account = replace(TEST_ACCOUNT, username="Test_User")
+    return cli_client
 
 
 @pytest.mark.parametrize(("argv", "code"), [(["login"], ""), (["login", "--code", "012345"], "012345")])
@@ -216,84 +209,3 @@ def test_failed_repost_returns_one(
     assert captured.out == ""
     assert message in captured.err
     assert client.login.called == (path != "jamesclear")
-
-
-@pytest.fixture
-def live_stories(db_path: Path) -> None:
-    with open_store(db_path) as store:
-        for media_id in ("1", "2"):
-            store.add_post(make_post(media_id, posted_at=int(time.time())))
-
-
-@pytest.mark.usefixtures("live_stories")
-def test_sync_prints_the_number_of_updated_media(client: MagicMock, capsys: pytest.CaptureFixture[str]) -> None:
-    client.story_replies.return_value = []
-    client.story_counts.return_value = StoryCounts(views=3, likes=1)
-    assert main(["sync"]) == 0
-    assert capsys.readouterr().out == "2 media updated, 0 failed\n"
-
-
-@pytest.mark.usefixtures("live_stories")
-def test_partly_failed_sync_returns_one(client: MagicMock, capsys: pytest.CaptureFixture[str]) -> None:
-    client.story_replies.return_value = []
-    client.story_counts.side_effect = [InstagramError("gone"), StoryCounts(views=3, likes=1)]
-    assert main(["sync"]) == 1
-    assert capsys.readouterr().out == "1 media updated, 1 failed\n"
-
-
-def test_sync_without_a_login_returns_one(client: MagicMock, capsys: pytest.CaptureFixture[str]) -> None:
-    client.login.side_effect = InstagramError("IG_PASSWORD is wrong")
-    assert main(["sync"]) == 1
-    captured = capsys.readouterr()
-    assert captured.out == ""
-    assert "IG_PASSWORD is wrong" in captured.err
-
-
-def test_listen_stops_cleanly_on_ctrl_c(
-    client: MagicMock, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    monkeypatch.setenv("LOG_LEVEL", "INFO")
-    client.login.side_effect = KeyboardInterrupt
-    assert main(["listen"]) == 0
-    captured = capsys.readouterr()
-    assert captured.out == ""
-    assert "Stopped" in captured.err
-    client.__exit__.assert_called_once()
-
-
-def test_submit_without_settings_names_both_variables(client: MagicMock, capsys: pytest.CaptureFixture[str]) -> None:
-    assert main(["submit"]) == 1
-    captured = capsys.readouterr()
-    assert captured.out == ""
-    assert "IGP_STATISTICS_API_URL and IGP_STATISTICS_API_KEY are not set" in captured.err
-
-
-@pytest.fixture
-def submitter(monkeypatch: pytest.MonkeyPatch) -> Iterator[MagicMock]:
-    """The submitter the CLI creates with complete settings; nothing is sent."""
-    monkeypatch.setenv("IGP_STATISTICS_API_URL", "http://api.test")
-    monkeypatch.setenv("IGP_STATISTICS_API_KEY", "supplier-secret")
-    created: MagicMock = create_autospec(Submitter, instance=True)
-    days = [RunDay("2027-01-14", 0, 0, 0), RunDay("2027-01-15", 1, 0, 0)]
-    created.submit.return_value = InstagramRun("2027-01-15T08:00:00+00:00", [], days)
-    with patch("instagram_publisher.cli.Submitter", autospec=True, return_value=created):
-        yield created
-
-
-def test_submit_prints_the_counts_without_contacting_instagram(
-    submitter: MagicMock, client: MagicMock, capsys: pytest.CaptureFixture[str]
-) -> None:
-    assert main(["submit"]) == 0
-    assert capsys.readouterr().out == "0 posts and 2 days submitted\n"
-    client.__enter__.assert_not_called()
-
-
-def test_listen_submits_with_complete_settings(submitter: MagicMock, client: MagicMock) -> None:
-    with patch("instagram_publisher.collector.time.sleep", side_effect=KeyboardInterrupt):
-        assert main(["listen"]) == 0
-    submitter.submit.assert_called_once_with()
-
-
-def test_sync_does_not_submit(submitter: MagicMock, client: MagicMock) -> None:
-    assert main(["sync"]) == 0
-    submitter.submit.assert_not_called()

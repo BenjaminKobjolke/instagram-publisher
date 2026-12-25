@@ -3,13 +3,12 @@
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import MagicMock, create_autospec, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from statistics_api_supplier import StatisticsApiClient
 
 from instagram_publisher.cli import main
-from instagram_publisher.instagram_client import InstagramClient
 from tests.helpers import LEGACY_DATABASE, OTHER_ACCOUNT, TEST_ACCOUNT, make_files, make_post, open_store, run_sql
 
 
@@ -22,15 +21,9 @@ def db_path(set_env: Callable[[], Path], monkeypatch: pytest.MonkeyPatch) -> Pat
 
 
 @pytest.fixture(autouse=True)
-def client() -> Iterator[MagicMock]:
-    opened: MagicMock = create_autospec(InstagramClient, instance=True)
-    opened.__enter__.return_value = opened
-    opened.__exit__.return_value = None
-    opened.login.return_value = TEST_ACCOUNT.username
-    opened.verified_account = TEST_ACCOUNT
-    opened.post.return_value = "NEW"
-    with patch("instagram_publisher.cli.InstagramClient", autospec=True, return_value=opened):
-        yield opened
+def client(cli_client: MagicMock) -> MagicMock:
+    cli_client.post.return_value = "NEW"
+    return cli_client
 
 
 @pytest.fixture(autouse=True)
@@ -52,7 +45,9 @@ def test_unlinked_posts_stop_the_command(
     make_files(images, "1.jpg")
     name, *options = command.split()
     targets = {"publish": [str(images)], "repost": ["https://www.instagram.com/reel/CODE/"]}
-    assert main([name, *targets.get(name, []), *options]) == 1
+    with patch.object(StatisticsApiClient, "report_error", autospec=True) as report_error:
+        assert main([name, *targets.get(name, []), *options]) == 1
+    assert report_error.call_count == (1 if command == "sync" else 0)
     captured = capsys.readouterr()
     assert captured.out == ""
     assert "'old_name', 'Other_User'" in captured.err

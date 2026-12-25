@@ -26,15 +26,22 @@ type.
 | Command | Sends |
 |---|---|
 | `submit` | Once, without contacting Instagram. Exit code 1 when it fails or when the settings are missing |
+| `sync` | Once, after it has updated the local figures. Exit code 1 when an update or the submission fails; figures that were read stay saved |
 | `listen` | After its first round, then every hour. A failure is logged as a warning and recording continues |
 
 No other command sends anything. There is no retry: the API updates existing rows, so the next run repairs a failed one.
-When both settings are empty, `listen` logs once that nothing will be submitted. When only one is set, every command
-stops with an error.
+When both settings are empty, `sync` only updates the local figures and `listen` logs once that nothing will be
+submitted. When only one is set, every command stops with an error.
+
+`sync` and `listen` also report failures, which the dashboard shows until the next stored run:
+
+- When some stories or posts could not be updated, the report follows the submission, because a stored run clears it.
+- When `sync` cannot read anything, for example because the login failed, it sends only the report and no figures.
+  `listen` still submits the figures it has.
 
 `submit` does not log in. It uses the account that last confirmed the name in `IG_USERNAME`, so run `start.bat login` once
-after a rename. While the database has old posts that are not linked to an account, nothing is sent, because the sums
-could be incomplete. See [PUBLISHING.md](PUBLISHING.md#accounts-and-renames).
+after a rename. While the database has old posts that are not linked to an account, no figures are sent, because the sums
+could be incomplete. `sync` and `listen` report that as a failure. See [PUBLISHING.md](PUBLISHING.md#accounts-and-renames).
 
 The API accepts 60 submissions per hour per network address, shared with all other supplier tools.
 
@@ -97,5 +104,6 @@ git submodule update --remote contract
 ## Code
 
 In `src/instagram_publisher/`: `submitter.py` (builds and sends the run), `collector.py` (hourly submit), `cli.py`
-(`submit`), `store.py` (`stats`, `daily_counts`), `account_history.py` (which account a name belongs to), `models.py`
-(`InstagramRun`), `settings.py` (settings). Sending itself is in `statistics-api-supplier-library`.
+(`submit` and the submit after `sync`), `store.py` (`stats`, `daily_counts`), `account_history.py` (which account a
+name belongs to), `models.py` (`InstagramRun`), `settings.py` (settings). Sending itself is in
+`statistics-api-supplier-library`.

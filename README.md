@@ -75,8 +75,8 @@ start.bat submit
 | `link-history --from OLD_NAME` | Shows which old posts would be linked to the account in `IG_USERNAME`. `--apply` links them. Does not contact Instagram. |
 | `publish <path>` | Posts a single jpg, jpeg, png or mp4 file, or all of them in a folder one after another, in filename order. Without options they become stories. `--as post` posts to the feed instead, where videos become Reels. `--caption <text>` sets the text of feed posts. `--dry-run` only lists the files and does not contact Instagram. |
 | `repost <link or file>` | Shares an existing post or Reel of any account, with its author credited. For a file downloaded with yt-dlp, it shares the original post, whose ID is in brackets at the end of the file name. Without options it is reposted, like with the Repost button in the app. `--as story` shows it in your story instead. If this tool already shared the post the same way, the command stops; `--again` shares it anyway. `--dry-run` only checks the link or file name and does not contact Instagram. |
-| `sync` | Updates the views, likes and replies of stories from the last 24 hours and feed posts from the last 30 days once. |
-| `listen` | Repeats `sync` every 15 minutes until you press Ctrl-C. Submits to statistics-api every hour if configured. |
+| `sync` | Updates the views, likes and replies of stories from the last 24 hours and feed posts from the last 30 days once. Then submits to statistics-api once if configured. |
+| `listen` | Updates the same numbers every 15 minutes until you press Ctrl-C. Submits to statistics-api every hour if configured. |
 | `stats` | Prints the latest recorded views, likes and replies per post, oldest first, without contacting Instagram. |
 | `submit` | Sends the recorded views, likes and replies of the last 30 days to statistics-api once, without contacting Instagram. |
 
@@ -133,8 +133,8 @@ Leave both empty to switch submitting off. Use one supplier per Instagram accoun
 Sent per post: media ID, story or post, file name, **complete local file path**, posting time, views, likes and number
 of replies. Everyone who may see the supplier in the dashboard can read the path. Reply texts and viewers are never sent.
 
-While `listen` cannot read from Instagram, it reports that to statistics-api once per hour. The dashboard shows it until
-the tool submits again without a failure.
+While `listen` cannot read from Instagram, it reports that to statistics-api once per hour. `sync` reports a failure
+once. The dashboard shows it until the tool submits again without a failure.
 
 Details: [docs/STATISTICS_API.md](docs/STATISTICS_API.md).
 

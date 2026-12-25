@@ -13,8 +13,8 @@ Not everything here has been seen with a real account yet, see [Not yet confirme
 | `link-history --from OLD_NAME` | Once | Nothing | Nothing; with `--apply` the account number in `posts` |
 | `publish <path>` | Until all files are posted | A login, then one upload per file | Session file, `accounts`, `posts` |
 | `repost <link or file>` | Once | A login, then the details of the post and one share | Session file, `accounts`, `reposts` |
-| `sync` | Once | A login, then viewers and chats for stories, the newest own posts for feed posts | Session file, `accounts`, `replies`, `totals` |
-| `listen` | Until Ctrl-C | The same as `sync`, every 15 minutes | The same as `sync` |
+| `sync` | Once, then submits once if configured | A login, then viewers and chats for stories, the newest own posts for feed posts | Session file, `accounts`, `replies`, `totals` |
+| `listen` | Until Ctrl-C, submits every hour if configured | The same as `sync`, every 15 minutes | The same as `sync` |
 | `stats` | Once | Nothing, reads the database only | Nothing |
 | `submit` | Once | Nothing, sends the database figures to statistics-api | Nothing |
 
@@ -28,7 +28,8 @@ posts for 30 days. If no story is live, it does not read the chats. If no feed p
 `listen` waits 15 minutes after each round, also after a failed one. Reading more often could get the account flagged as
 automated. For the same reason aiograpi waits 1 to 3 seconds between requests.
 
-If statistics-api is configured, `listen` also submits every hour, see [STATISTICS_API.md](STATISTICS_API.md).
+If statistics-api is configured, `sync` submits after it has read the numbers, and `listen` submits every hour. See
+[STATISTICS_API.md](STATISTICS_API.md).
 
 Results are printed to stdout. Everything else is logged to stderr, one JSON object per line. `listen` prints nothing to
 stdout, its results are in the log.

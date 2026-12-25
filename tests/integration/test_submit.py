@@ -147,20 +147,21 @@ def test_submit_sends_old_and_new_posts_of_a_renamed_account(
         api.names[TEST_USER_ID] = "new_name"
         use_account("new_name", TEST_USER_ID)
         assert run("publish", str(images)) == ["posted  new.jpg"]
-        assert run("sync") == ["1 media updated, 0 failed"]
+        assert run("sync") == ["1 media updated, 0 failed", "2 posts and 3 days submitted"]
         signed_in = (api.logins, api.loaded_sessions)
         assert run("submit") == ["2 posts and 3 days submitted"]
         assert (api.logins, api.loaded_sessions) == signed_in
 
     keys = [{name.lower(): value for name, value in request.headers.items()}["x-supplier-key"] for request in requests]
-    assert keys == ["supplier-secret"] * 2
+    assert keys == ["supplier-secret"] * 3
     old_post, old_days = ("OLD", 12, 2, 1), [("2027-01-13", 10, 1, 0), ("2027-01-14", 2, 1, 1)]
     posts, days = (
         [
             [tuple(row[field] for field in (key, "views", "likes", "replies")) for row in request.body[part]]
-            for request in requests
+            for request in requests[:2]
         ]
         for part, key in (("posts", "media_id"), ("daily", "date"))
     )
     assert posts == [[old_post], [old_post, ("1", 1, 1, 1)]]
     assert days == [[*old_days, ("2027-01-15", 0, 0, 0)], [*old_days, ("2027-01-15", 1, 1, 1)]]
+    assert requests[2].body == requests[1].body

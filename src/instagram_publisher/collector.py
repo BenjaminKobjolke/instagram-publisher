@@ -45,10 +45,7 @@ class Collector:
             try:
                 result = self.sync()
                 AppLogger.info("Media updated", synced=result.synced, failed=result.failed)
-                total = result.synced + result.failed
-                self._sync_failure = (
-                    f"{result.failed} of {total} stories and posts could not be updated" if result.failed else None
-                )
+                self._sync_failure = result.failure
             # Not only InstagramError: posts that are not linked yet can be linked while this waits.
             except AppError as error:
                 AppLogger.warning(f"Not synced, next attempt in {POLL_SECONDS // 60} minutes", error=error)

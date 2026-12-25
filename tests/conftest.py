@@ -3,7 +3,7 @@
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, create_autospec, patch
 
 import pytest
 from aiograpi import Client
@@ -113,6 +113,18 @@ def client() -> MagicMock:
     mock.story_counts.return_value = StoryCounts(views=3, likes=1)
     mock.post_totals.return_value = {}
     return mock
+
+
+@pytest.fixture
+def cli_client() -> Iterator[MagicMock]:
+    """The client the CLI opens; nothing in the tests that use it reaches Instagram."""
+    opened: MagicMock = create_autospec(InstagramClient, instance=True)
+    opened.__enter__.return_value = opened
+    opened.__exit__.return_value = None
+    opened.login.return_value = TEST_ACCOUNT.username
+    opened.verified_account = TEST_ACCOUNT
+    with patch("instagram_publisher.cli.InstagramClient", autospec=True, return_value=opened):
+        yield opened
 
 
 @pytest.fixture

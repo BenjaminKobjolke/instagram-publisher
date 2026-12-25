@@ -99,9 +99,12 @@ def create_argument_parser() -> argparse.ArgumentParser:
         "--dry-run", action="store_true", help="check the link or file name without contacting Instagram"
     )
     repost.add_argument("--again", action="store_true", help="share it even if this tool already did")
-    commands.add_parser(Command.SYNC, help="read the views, likes and replies of live stories and posts once")
     commands.add_parser(
-        Command.LISTEN, help=f"repeat sync every {POLL_SECONDS // 60} minutes until Ctrl-C; submit hourly if configured"
+        Command.SYNC, help="read the views, likes and replies of live stories and posts once; submit them if configured"
+    )
+    commands.add_parser(
+        Command.LISTEN,
+        help=f"read them every {POLL_SECONDS // 60} minutes until Ctrl-C; submit hourly if configured",
     )
     commands.add_parser(Command.SUBMIT, help="send the recorded views, likes and replies to the statistics API once")
     return parser
@@ -202,9 +205,21 @@ def _repost(reposter: Reposter, args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
-def _sync(collector: Collector) -> int:
-    result = collector.sync()
+def _sync(collector: Collector, submitter: Submitter | None) -> int:
+    try:
+        result = collector.sync()
+    except AppError as error:
+        if submitter:
+            submitter.report_error(str(error))
+        raise
     print(f"{result.synced} media updated, {result.failed} failed")
+    if submitter:
+        try:
+            _submit(submitter)
+        finally:
+            # After the submit: the stored run clears the error.
+            if failure := result.failure:
+                submitter.report_error(failure)
     return EXIT_FAILED if result.failed else EXIT_OK
 
 
@@ -242,7 +257,7 @@ def _run(args: argparse.Namespace, settings: Settings) -> int:
             if args.command == Command.REPOST:
                 return _repost(Reposter(client, store, settings), args)
             if args.command == Command.SYNC:
-                return _sync(Collector(client, store, settings))
+                return _sync(Collector(client, store, settings), submitter)
             if args.command == Command.LISTEN:
                 return _listen(Collector(client, store, settings, submitter))
         raise AppError(f"Unsupported command: {args.command}")

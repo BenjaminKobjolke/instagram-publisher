@@ -159,6 +159,13 @@ class SyncResult:
     synced: int
     failed: int
 
+    @property
+    def failure(self) -> str | None:
+        """The message for the statistics API, or None when nothing failed."""
+        if not self.failed:
+            return None
+        return f"{self.failed} of {self.synced + self.failed} stories and posts could not be updated"
+
 
 @dataclass(frozen=True)
 class Reply:
