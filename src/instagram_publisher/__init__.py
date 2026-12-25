@@ -1,1 +1,1 @@
-"""Show locally recorded Instagram story and post statistics."""
+"""Post images and videos to Instagram and record their views, likes and replies."""

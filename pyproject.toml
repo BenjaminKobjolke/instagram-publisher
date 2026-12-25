@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "instagram-publisher"
 version = "0.1.0"
-description = "Show locally recorded Instagram post and story statistics"
+description = "Post images and videos to Instagram and record their views, likes and replies"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11,<3.13"
