@@ -15,7 +15,8 @@ First real submit: not done yet.
 | 3 | `statistics-dashboard` | Shows them at `/instagram/<supplier id>` |
 
 The request and response shapes live in `statistics-contract`. Here it is the submodule `contract/`, used by the tests
-only. One supplier (type `instagram`, one key) stands for one Instagram account.
+only. One supplier (type `instagram`, one key) stands for one Instagram account. After a rename the account keeps its
+supplier and key, so its history in the dashboard continues.
 
 On the live system, release a dashboard that knows the type `instagram` before you create the first supplier of that
 type.
@@ -31,6 +32,10 @@ No other command sends anything. There is no retry: the API updates existing row
 When both settings are empty, `listen` logs once that nothing will be submitted. When only one is set, every command
 stops with an error.
 
+`submit` does not log in. It uses the account that last confirmed the name in `IG_USERNAME`, so run `start.bat login` once
+after a rename. While the database has old posts that are not linked to an account, nothing is sent, because the sums
+could be incomplete. See [PUBLISHING.md](PUBLISHING.md#accounts-and-renames).
+
 The API accepts 60 submissions per hour per network address, shared with all other supplier tools.
 
 ## What is sent
@@ -43,7 +48,8 @@ The API accepts 60 submissions per hour per network address, shared with all oth
 | `posts` | `media_id`, `kind` (`story` or `post`), `file_name`, `file_path`, `posted_at`, `views`, `likes`, `replies` |
 | `daily` | `date`, `views`, `likes`, `replies` |
 
-- A run covers the last 30 UTC days, today included, and only the account in `IG_USERNAME`.
+- A run covers the last 30 UTC days, today included, and only the account in `IG_USERNAME`. Posts from before a rename are
+  included. Neither the name nor the number of the account is sent.
 - `posts` holds the posts published in these days, with their latest totals. A post that was never synced is left out.
 - `views` is null for photos in the feed, because Instagram provides none. In `daily` they count as 0 views.
 - `daily` holds what was gained on each day over all posts. A figure counts on the UTC day this tool first saw it, which
@@ -65,6 +71,8 @@ The API accepts 60 submissions per hour per network address, shared with all oth
 | Message | Cause and fix |
 |---|---|
 | `IGP_STATISTICS_API_URL and IGP_STATISTICS_API_KEY are not set` | Fill in both in `.env` |
+| `Nothing submitted: The database has posts that are not linked to an account yet` | Link every listed name, see [PUBLISHING.md](PUBLISHING.md#accounts-and-renames) |
+| `Nothing submitted: IG_USERNAME '…' has not been confirmed yet` | Run `start.bat login` once |
 | `Statistics API rejected the run (401)` | The key is wrong. Create a new one with `tools\rotate_supplier_key.bat <supplier id>` in `statistics-api` |
 | `Statistics API rejected the run (403)` | The key belongs to another supplier type |
 | `Statistics API rejected the run (404)` | The URL is wrong, or this statistics-api does not have the Instagram endpoints yet |
@@ -89,5 +97,5 @@ git submodule update --remote contract
 ## Code
 
 In `src/instagram_publisher/`: `submitter.py` (builds and sends the run), `collector.py` (hourly submit), `cli.py`
-(`submit`), `store.py` (`stats`, `daily_counts`), `models.py` (`InstagramRun`), `settings.py` (settings). Sending itself
-is in `statistics-api-supplier-library`.
+(`submit`), `store.py` (`stats`, `daily_counts`), `account_history.py` (which account a name belongs to), `models.py`
+(`InstagramRun`), `settings.py` (settings). Sending itself is in `statistics-api-supplier-library`.

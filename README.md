@@ -26,7 +26,7 @@ Python packages: `aiograpi`, `pydantic`.
 
    | Variable | Meaning |
    |---|---|
-   | `DB_PATH` | SQLite file for posts and statistics. It is created when it is missing. |
+   | `DB_PATH` | SQLite file for posts and statistics. Every command creates it when it is missing. |
    | `IG_USERNAME` | Your current Instagram user name, not the email address or phone number |
    | `IG_PASSWORD` | Your Instagram password. Put one with special characters such as `$` or `#` in single quotes. |
    | `SESSION_PATH` | File that keeps the login session. **It is a login secret like the password: never share or commit it.** Each account needs its own file. |
@@ -41,12 +41,17 @@ Python packages: `aiograpi`, `pydantic`.
 account than `IG_USERNAME`, `login`, `publish` and `sync` stop with an error that names the session file and leave it
 unchanged. `listen` logs that error every round and reads nothing.
 
-**Renamed account:** only update `IG_USERNAME`. The saved session stays valid.
+**Renamed account:** update `IG_USERNAME` and run `start.bat login` once. Keep `SESSION_PATH`, the saved session stays
+valid. Earlier posts stay with the account, because the tool stores Instagram's permanent account number with each post.
+
+**Database from an earlier version:** its posts have only a name and no account number. Link them once, see
+[below](#linking-old-posts).
 
 ## Usage
 
 ```bat
 start.bat login
+start.bat link-history --from OLD_NAME
 start.bat publish "D:\path\to\media" --dry-run
 start.bat publish "D:\path\to\media"
 start.bat publish "D:\path\to\media\beach.jpg" --as post --caption "At the beach"
@@ -58,7 +63,8 @@ start.bat submit
 
 | Command | What it does |
 |---|---|
-| `login` | Logs in, saves the session and prints `logged in as <name>`. `--code <code>` passes a two-factor code. If Instagram sends a code by SMS or email, the command asks for it. No other command ever prompts. |
+| `login` | Logs in, saves the session and the account number, and prints `logged in as <name>`. `--code <code>` passes a two-factor code. If Instagram sends a code by SMS or email, the command asks for it. No other command ever prompts. |
+| `link-history --from OLD_NAME` | Shows which old posts would be linked to the account in `IG_USERNAME`. `--apply` links them. Does not contact Instagram. |
 | `publish <path>` | Posts a single jpg, jpeg, png or mp4 file, or all of them in a folder one after another, in filename order. Without options they become stories. `--as post` posts to the feed instead, where videos become Reels. `--caption <text>` sets the text of feed posts. `--dry-run` only lists the files and does not contact Instagram. |
 | `sync` | Updates the views, likes and replies of stories from the last 24 hours and feed posts from the last 30 days once. |
 | `listen` | Repeats `sync` every 15 minutes until you press Ctrl-C. Submits to statistics-api every hour if configured. |
@@ -74,6 +80,21 @@ In `stats`, `- views` means that Instagram provides no views, as for photos in t
 nothing was read so far. Emoji-only replies to stories are shown, other replies are only counted.
 
 Details: [docs/PUBLISHING.md](docs/PUBLISHING.md).
+
+## Linking old posts
+
+Needed once, and only if your database is from a version that did not store the account number. Until then, `publish`
+(also with `--dry-run`), `sync`, `listen` and `submit` stop with an error that lists the names to link, or log it. This
+keeps the tool from posting files twice.
+
+1. Set `IG_USERNAME` to the current name of the account and run `start.bat login`.
+2. Run `start.bat link-history --from OLD_NAME`, with the name from the error. It can be the same as the current one.
+3. Check the account and the number of posts it shows, then run the same command with `--apply`. **This cannot be
+   undone.**
+4. Repeat this for every name in the error. For posts of another account, first change `IG_USERNAME`, `IG_PASSWORD` and
+   `SESSION_PATH` to that account.
+
+Details: [docs/PUBLISHING.md](docs/PUBLISHING.md#accounts-and-renames).
 
 ## Captions
 
@@ -92,7 +113,7 @@ Only feed posts have a caption. A UTF-8 text file with the same name next to a f
 | `IGP_STATISTICS_API_URL` | Base URL of statistics-api, for example `http://localhost/statistics-api` |
 | `IGP_STATISTICS_API_KEY` | Supplier key of type `instagram`. Never commit it. |
 
-Leave both empty to switch submitting off. Use one supplier per Instagram account.
+Leave both empty to switch submitting off. Use one supplier per Instagram account and keep its key after a rename.
 
 Sent per post: media ID, story or post, file name, **complete local file path**, posting time, views, likes and number
 of replies. Everyone who may see the supplier in the dashboard can read the path. Reply texts and viewers are never sent.

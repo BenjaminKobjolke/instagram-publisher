@@ -9,18 +9,20 @@ Not everything here has been seen with a real account yet, see [Not yet confirme
 
 | Command | Runs | Asks Instagram for | Writes |
 |---|---|---|---|
-| `login` | Once | A login, or a check of the saved session | Session file |
-| `publish <path>` | Until all files are posted | A login, then one upload per file | Session file, `posts` |
-| `sync` | Once | A login, then viewers and chats for stories, the newest own posts for feed posts | Session file, `replies`, `totals` |
+| `login` | Once | A login, or a check of the saved session | Session file, `accounts` |
+| `link-history --from OLD_NAME` | Once | Nothing | Nothing; with `--apply` the account number in `posts` |
+| `publish <path>` | Until all files are posted | A login, then one upload per file | Session file, `accounts`, `posts` |
+| `sync` | Once | A login, then viewers and chats for stories, the newest own posts for feed posts | Session file, `accounts`, `replies`, `totals` |
 | `listen` | Until Ctrl-C | The same as `sync`, every 15 minutes | The same as `sync` |
 | `stats` | Once | Nothing, reads the database only | Nothing |
 | `submit` | Once | Nothing, sends the database figures to statistics-api | Nothing |
 
-`publish --dry-run` does not log in either. Every command except `login` creates the database when it is missing.
+`publish --dry-run` does not log in either. Every command creates the database when it is missing and upgrades one
+from an earlier version, see [Accounts and renames](#accounts-and-renames).
 
-`sync` reads the media that this tool posted with the current `IG_USERNAME` and that are still live: stories for 24
-hours, feed posts for 30 days. If no story is live, it does not read the chats. If no feed post is live, it does not
-read the posts. `stats` shows the posts of all accounts in the database.
+`sync` reads the media that this tool posted to the signed-in account and that are still live: stories for 24 hours, feed
+posts for 30 days. If no story is live, it does not read the chats. If no feed post is live, it does not read the posts.
+`stats` shows the posts of all accounts in the database.
 
 `listen` waits 15 minutes after each round, also after a failed one. Reading more often could get the account flagged as
 automated. For the same reason aiograpi waits 1 to 3 seconds between requests.
@@ -35,13 +37,14 @@ stdout, its results are in the log.
 1. Take the given file, or list the files of the given folder, sorted by filename. In a folder, subfolders, `.txt`
    files, names starting with `.`, `Thumbs.db` and `desktop.ini` are ignored.
 2. Check every file: format, size, video length and caption. If one cannot be posted, stop. The error names all of them.
-3. Skip files whose SHA-256 hash matches a live post of the same account and the same kind, or an earlier file in the
+3. Log in. This confirms the account number, also after a rename.
+4. Skip files whose SHA-256 hash matches a live post of the same account and the same kind, or an earlier file in the
    folder. The same image can therefore be posted once as a story and once to the feed.
-4. Log in.
 5. Shrink the videos that are too large and make a thumbnail for every video. If one fails, nothing is posted.
 6. Post one file at a time and record it before sending the next.
 
-`--dry-run` stops after step 3. It marks files for step 5 with `(will be shrunk)` and shows the start of each caption.
+`--dry-run` leaves out step 3 and stops after step 4. It uses the account that last confirmed the name in `IG_USERNAME`.
+It marks files for step 5 with `(will be shrunk)` and shows the start of each caption.
 
 Publishing stops at the first error, because continuing would break the order. There is no automatic retry: after a
 timeout the file may already be online. Check in Instagram, then run the same command again to continue with the files
@@ -145,10 +148,65 @@ so Instagram sees the same device each time. If Instagram rejects the session, t
   in and compares its current name with `IG_USERNAME`, ignoring upper and lower case. If they differ, it stops and leaves
   the session file unchanged; `listen` logs the error and tries again in the next round. For a saved session this is the one request that checks the session anyway. After a login
   with the password it is one more.
-- **After you rename the account, only update `IG_USERNAME`.** The session stays valid. The database keeps earlier posts
-  under the old name, so `sync` no longer updates them, and `publish` does not recognize them as already posted.
+- **After you rename the account, keep the file.** Update `IG_USERNAME` and run `start.bat login`, see
+  [Accounts and renames](#accounts-and-renames).
 - Deleting the file makes the next login look like a new device, and Instagram may ask for a confirmation.
 - Only `login` prompts. The other commands stop with a message when Instagram wants a code.
+
+## Accounts and renames
+
+Instagram gives every account a permanent number. The tool stores it with each post and finds posts by it, never by name.
+Each successful login saves which number the current name belongs to. That costs no extra request.
+
+### After a rename
+
+1. Update `IG_USERNAME`. Keep `SESSION_PATH` and the key for statistics-api.
+2. Run `start.bat login` and restart `listen` if it is running.
+
+Files that are still live are skipped as before, `sync` keeps updating earlier posts, and `submit` keeps sending them.
+`publish`, `sync` and `listen` also confirm the new name themselves. `publish --dry-run` and `submit` cannot, because
+they do not contact Instagram:
+
+- With a name that no login has confirmed yet, they stop and ask for `start.bat login`. Only an empty database needs none.
+- They do not notice a rename by themselves. If another account now has your old name and `IG_USERNAME` still contains it,
+  they use your account until a login shows the difference.
+
+### Upgrading a database from an earlier version
+
+Earlier versions stored only the name. The first command that opens such a database, also `stats`, adds the account number
+as an empty column. This happens completely or not at all, and posts, replies and totals stay as they are. An earlier
+version of the tool can no longer open the file afterwards, so copy it first if you may want to go back.
+
+The tool does not guess whose posts these are, because a name can change its owner. You link each name once:
+
+```bat
+start.bat login
+start.bat link-history --from OLD_NAME
+start.bat link-history --from OLD_NAME --apply
+```
+
+Without `--apply` the command only shows what it would do:
+
+```
+from  old_name  (stored as 'old_name')
+to    new_name  (account number 1234567890)
+12 posts to link, nothing changed yet. Add --apply to link
+```
+
+- The target is always the account in `IG_USERNAME`, and a login must have confirmed it. If the account was renamed before
+  the upgrade, enter its new name there and pass the old one with `--from`. If not, both names are the same.
+- All posts under the name are linked, also expired ones. Upper and lower case and blanks around the name do not matter.
+- **Check the account before you add `--apply`.** There is no command to undo it, so copy the database if you are not
+  sure. Applying it again to the same account changes nothing. If one of the posts already belongs to another account,
+  nothing is linked.
+- **Every old name must be linked**, also those of accounts you do not use at the moment. Until then `publish`,
+  `publish --dry-run`, `sync` and `submit` stop before they contact anyone, and `listen` logs a warning every round and
+  continues once all are linked. `login`, `link-history` and `stats` always work.
+- For a name of another account, set `IG_USERNAME`, `IG_PASSWORD` and `SESSION_PATH` to that account, then log in and
+  link.
+- If you can no longer log in to that account, its posts cannot be linked. Choose a new `DB_PATH` then. The new database
+  is empty: files that are still live are not recognized and could be posted again, and their numbers are no longer
+  updated.
 
 ## aiograpi calls
 
@@ -169,15 +227,20 @@ Used with aiograpi 2.1.25. All of them are in `instagram_client.py`.
 
 ## Database
 
-SQLite file at `DB_PATH`. The tool rejects a database with another schema instead of changing it.
+SQLite file at `DB_PATH`. The tool upgrades a database from its own earlier version, see
+[Accounts and renames](#accounts-and-renames). It rejects any other schema instead of changing it.
 
 | Table | Columns | Key |
 |---|---|---|
-| `posts` | `media_id`, `account`, `kind`, `file_path`, `sha256`, `posted_at` | `media_id` |
+| `accounts` | `account_id`, `username` | `account_id` |
+| `posts` | `media_id`, `account`, `kind`, `file_path`, `sha256`, `posted_at`, `account_id` | `media_id` |
 | `replies` | `media_id`, `reply_id`, `text` | `media_id`, `reply_id` |
 | `totals` | `media_id`, `day`, `views`, `likes`, `replies` | `media_id`, `day` |
 
 - `media_id` is Instagram's number of the post, without the user ID that some answers append.
+- `account_id` is Instagram's permanent number of the account. In `posts` it is empty until an old post is linked.
+- `username` is the name at the last login, in lower case. It is empty when another account has taken over the name.
+- `account` is the name at the time of posting. It is only a label and does not change after a rename.
 - `kind` is `story` or `post`. `posted_at` is in Unix seconds, `day` is a UTC date such as `2026-12-25`.
 - `views` is empty when Instagram provides none.
 - `replies` holds story replies only. Comments are only counted, in `totals`.
@@ -200,6 +263,10 @@ SQLite file at `DB_PATH`. The tool rejects a database with another schema instea
 | `videos need ffmpeg and ffprobe` | Install ffmpeg, open a new terminal and check that both start |
 | `Stopped at …` | See [Publishing](#publishing): check in Instagram before you run `publish` again |
 | `The database has an unknown schema` | `DB_PATH` points to the database of another tool. Choose a new file. |
+| `The database has posts that are not linked to an account yet` | The database is from an earlier version. Link every listed name, see [Accounts and renames](#accounts-and-renames). |
+| `IG_USERNAME '…' has not been confirmed yet` | Run `start.bat login` once, for example after a rename |
+| `No posts are stored under '…'` | The name after `--from` is wrong. The message lists the names that can be linked. |
+| `Posts stored under '…' already belong to account …` | They are linked to another account, and nothing was changed. Check whether `IG_USERNAME` is the account that owns the posts. |
 | `not synced yet` in `stats` | Run `sync` while the post is live |
 | Story replies are missing | See [What the numbers mean](#what-the-numbers-mean). With `LOG_LEVEL=DEBUG`, `sync` logs the types of the messages it read, without their text. |
 
@@ -227,5 +294,6 @@ These points are assumptions in the code. No run with a real account has confirm
 
 All in `src/instagram_publisher/`: `cli.py` (commands and output), `publisher.py` (posting), `video_tools.py` (ffmpeg),
 `collector.py` (`sync` and `listen`), `submitter.py` (`submit`), `instagram_client.py` (aiograpi and error messages),
-`store.py` (SQLite), `models.py` (typed records and validation of replies), `settings.py` (`.env` values),
-`constants.py` (limits), `app_logger.py` (log), `errors.py` (expected failures).
+`store.py` (SQLite), `store_schema.py` (tables and upgrade), `account_history.py` (account numbers and `link-history`),
+`confirmed_login.py` (login that saves the account number), `models.py` (typed records and validation of replies),
+`settings.py` (`.env` values), `constants.py` (limits), `app_logger.py` (log), `errors.py` (expected failures).
