@@ -8,7 +8,7 @@ import pytest
 from instagram_publisher.cli import main
 from instagram_publisher.models import PostKind, Reply, Totals
 from instagram_publisher.store import PostStore
-from tests.helpers import make_post
+from tests.helpers import make_post, open_store
 
 
 @pytest.fixture(autouse=True)
@@ -19,7 +19,7 @@ def db_path(set_env: Callable[[], Path]) -> Path:
 def test_stats_formats_latest_counters_and_hides_text_replies(
     db_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    with PostStore(db_path) as store:
+    with open_store(db_path) as store:
         store.add_post(make_post("story", kind=PostKind.STORY))
         store.add_post(make_post("photo", kind=PostKind.POST, file_path="02.jpg", posted_at=1_800_000_100))
         store.add_post(make_post("new", file_path="03.jpg", posted_at=1_800_000_200))

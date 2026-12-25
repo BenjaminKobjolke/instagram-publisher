@@ -2,19 +2,20 @@ import hashlib
 import threading
 import time
 from contextlib import nullcontext
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import MagicMock, call
 
 import pytest
 
 from instagram_publisher.app_logger import AppLogger
-from instagram_publisher.errors import InstagramError, PublishError
-from instagram_publisher.models import PostKind, Upload
+from instagram_publisher.errors import AppError, InstagramError, PublishError
+from instagram_publisher.models import PostKind, SelectedFile, Upload
 from instagram_publisher.publisher import Publisher, _report_progress
 from instagram_publisher.settings import Settings
 from instagram_publisher.store import PostStore
 from instagram_publisher.video_tools import make_thumbnail
-from tests.helpers import make_files
+from tests.helpers import OTHER_ACCOUNT, TEST_ACCOUNT, UNLINK_POSTS, make_files, make_post, run_sql
 
 
 @pytest.fixture
@@ -33,14 +34,17 @@ def info(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
 
 
 def test_publish_records_in_order_and_rerun_skips(
-    publisher: Publisher, client: MagicMock, store: PostStore, settings: Settings, images: Path
+    publisher: Publisher, client: MagicMock, store: PostStore, images: Path
 ) -> None:
     make_files(images, "2.jpg", "1.jpg")
     before = int(time.time())
     posts = list(publisher.publish(publisher.select(images, PostKind.STORY)))
     assert [entry.post for entry in store.stats()] == posts
     assert [post.media_id for post in posts] == ["ID-story-1.jpg", "ID-story-2.jpg"]
-    assert all(post.account == settings.username and before <= post.posted_at <= time.time() for post in posts)
+    assert all(
+        (post.account, post.account_id) == ("test_user", "7") and before <= post.posted_at <= time.time()
+        for post in posts
+    )
     assert client.mock_calls[0] == call.login()
 
     assert list(publisher.publish(publisher.select(images, PostKind.STORY))) == []
@@ -170,3 +174,51 @@ def test_progress_is_logged_until_the_operation_ends(
         call("Working", file="1.mp4"),
         call("Working, still running", file="1.mp4", seconds=0),
     ]
+
+
+def test_publish_recalculates_both_flags_for_the_confirmed_account(
+    publisher: Publisher, client: MagicMock, store: PostStore, images: Path
+) -> None:
+    # The name last belonged to another account, whose posts select therefore compares with.
+    store.history.register(replace(OTHER_ACCOUNT, username=TEST_ACCOUNT.username))
+    for name, content in (("1.jpg", b"theirs"), ("2.jpg", b"ours"), ("3.jpg", b"theirs")):
+        (images / name).write_bytes(content)
+    now = int(time.time())
+    for media_id, account, content in (("A", OTHER_ACCOUNT, b"theirs"), ("B", TEST_ACCOUNT, b"ours")):
+        store.add_post(make_post(media_id, account, sha256=hashlib.sha256(content).hexdigest(), posted_at=now))
+    selection = publisher.select(images, PostKind.STORY)
+    assert [file.already_posted for file in selection] == [True, False, True]
+
+    reported: list[SelectedFile] = []
+    posts = list(publisher.publish(selection, reported.extend))
+    assert [file.already_posted for file in reported] == [False, True, True]
+    assert [post.media_id for post in posts] == ["ID-story-1.jpg"]
+    client.post.assert_called_once()
+    assert store.history.find("test_user") == TEST_ACCOUNT
+
+
+def test_publish_after_a_rename_needs_no_earlier_login(
+    client: MagicMock, store: PostStore, settings: Settings, images: Path
+) -> None:
+    make_files(images, "1.jpg", "2.jpg")
+    renamed = replace(TEST_ACCOUNT, username="new_name")
+    client.verified_account = renamed
+    publisher = Publisher(client, store, replace(settings, username="new_name"))
+    files = publisher.read_files(images, PostKind.STORY)
+    store.add_post(make_post(sha256=files[0].sha256, posted_at=int(time.time())))
+    (post,) = publisher.publish(files)
+    assert (Path(post.file_path).name, post.account, post.account_id) == ("2.jpg", "new_name", "7")
+    assert store.history.find("new_name") == renamed
+    assert store.history.find("test_user") is None
+
+
+def test_unlinked_posts_stop_publish_before_the_login(
+    publisher: Publisher, client: MagicMock, store: PostStore, images: Path, tmp_path: Path
+) -> None:
+    make_files(images, "1.jpg")
+    files = publisher.read_files(images, PostKind.STORY)
+    store.add_post(make_post())
+    run_sql(tmp_path / "store.sqlite3", UNLINK_POSTS)
+    with pytest.raises(AppError, match="'test_user'.*link-history"):
+        list(publisher.publish(files))
+    assert client.mock_calls == []

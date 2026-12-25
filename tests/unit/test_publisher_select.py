@@ -1,4 +1,5 @@
 import time
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -10,12 +11,12 @@ from instagram_publisher.constants import (
     STORY_LIFETIME_SECONDS,
     STORY_MAX_VIDEO_SECONDS,
 )
-from instagram_publisher.errors import PublishError
+from instagram_publisher.errors import AppError, PublishError
 from instagram_publisher.models import PostKind
 from instagram_publisher.publisher import Publisher
 from instagram_publisher.settings import Settings
 from instagram_publisher.store import PostStore
-from tests.helpers import make_files, make_post
+from tests.helpers import OTHER_ACCOUNT, TEST_ACCOUNT, UNLINK_POSTS, make_files, make_post, run_sql
 
 
 def test_select_filters_and_orders(
@@ -139,23 +140,58 @@ def test_duplicate_file_in_folder_is_skipped(publisher: Publisher, images: Path)
     assert [item.already_posted for item in selection] == [False, True]
 
 
-def test_live_post_blocks_only_its_own_kind_and_account(
-    publisher: Publisher, store: PostStore, settings: Settings, images: Path
-) -> None:
+def test_live_post_blocks_only_its_own_kind_and_account(publisher: Publisher, store: PostStore, images: Path) -> None:
     make_files(images, "1.jpg")
     sha256 = publisher.select(images, PostKind.STORY)[0].sha256
     now = int(time.time())
-    store.add_post(make_post("other", "other", PostKind.POST, sha256=sha256, posted_at=now))
-    store.add_post(make_post("mine", settings.username, PostKind.STORY, sha256=sha256, posted_at=now))
+    store.add_post(make_post("other", OTHER_ACCOUNT, PostKind.POST, sha256=sha256, posted_at=now))
+    store.add_post(make_post("mine", sha256=sha256, posted_at=now))
     assert publisher.select(images, PostKind.STORY)[0].already_posted
     assert not publisher.select(images, PostKind.POST)[0].already_posted
 
 
-def test_expired_post_can_be_posted_again(
-    publisher: Publisher, store: PostStore, settings: Settings, images: Path
-) -> None:
+def test_expired_post_can_be_posted_again(publisher: Publisher, store: PostStore, images: Path) -> None:
     make_files(images, "1.jpg")
     sha256 = publisher.select(images, PostKind.STORY)[0].sha256
     expired = int(time.time()) - STORY_LIFETIME_SECONDS - 1
-    store.add_post(make_post(account=settings.username, sha256=sha256, posted_at=expired))
+    store.add_post(make_post(sha256=sha256, posted_at=expired))
     assert not publisher.select(images, PostKind.STORY)[0].already_posted
+
+
+@pytest.fixture
+def live_story(store: PostStore, publisher: Publisher, images: Path) -> None:
+    """1.jpg is online as a story of the test account."""
+    make_files(images, "1.jpg")
+    (file,) = publisher.read_files(images, PostKind.STORY)
+    store.add_post(make_post(sha256=file.sha256, posted_at=int(time.time())))
+
+
+@pytest.mark.usefixtures("live_story")
+def test_renamed_account_still_knows_its_posts(
+    client: MagicMock, store: PostStore, settings: Settings, images: Path
+) -> None:
+    store.history.register(replace(TEST_ACCOUNT, username="new_name"))
+    renamed = Publisher(client, store, replace(settings, username="New_Name"))
+    assert renamed.select(images, PostKind.STORY)[0].already_posted
+    assert client.mock_calls == []
+
+
+@pytest.mark.usefixtures("live_story")
+def test_reused_name_does_not_inherit_the_posts(publisher: Publisher, store: PostStore, images: Path) -> None:
+    store.history.register(replace(OTHER_ACCOUNT, username=TEST_ACCOUNT.username))
+    assert not publisher.select(images, PostKind.STORY)[0].already_posted
+
+
+@pytest.mark.usefixtures("live_story")
+def test_select_refuses_an_unconfirmed_name(
+    client: MagicMock, store: PostStore, settings: Settings, images: Path
+) -> None:
+    with pytest.raises(AppError, match="'new_name' has not been confirmed yet"):
+        Publisher(client, store, replace(settings, username="new_name")).select(images, PostKind.STORY)
+
+
+@pytest.mark.usefixtures("live_story")
+def test_select_refuses_unlinked_posts(publisher: Publisher, images: Path, tmp_path: Path) -> None:
+    run_sql(tmp_path / "store.sqlite3", UNLINK_POSTS)
+    with pytest.raises(AppError, match="'test_user'.*link-history"):
+        publisher.select(images, PostKind.STORY)

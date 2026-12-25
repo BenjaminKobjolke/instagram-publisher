@@ -5,13 +5,12 @@ import pytest
 
 from instagram_publisher.cli import main
 from instagram_publisher.models import PostKind, Reply, Totals
-from instagram_publisher.store import PostStore
-from tests.helpers import make_post
+from tests.helpers import make_post, open_store
 
 
 def test_stats_reads_real_sqlite_records(set_env: Callable[[], Path], capsys: pytest.CaptureFixture[str]) -> None:
     path = set_env()
-    with PostStore(path) as store:
+    with open_store(path) as store:
         store.add_post(make_post("story", kind=PostKind.STORY, file_path="story.jpg"))
         store.add_post(make_post("post", kind=PostKind.POST, file_path="post.jpg", posted_at=1_800_000_100))
         store.add_post(make_post("unsynced", file_path="unsynced.jpg", posted_at=1_800_000_200))

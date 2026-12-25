@@ -1,109 +1,25 @@
 """Publish, sync and list posts through the CLI with a stand-in for aiograpi; nothing reaches Instagram."""
 
+import hashlib
 import json
 from collections.abc import Callable
-from itertools import count
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
-from aiograpi.types import Account, DirectThread, Media, Viewer
 
 from instagram_publisher.cli import main
 from instagram_publisher.collector import Collector
 from instagram_publisher.models import SyncResult
-from tests.helpers import make_account, make_files, make_thread, story_reply
-
-TEST_USER_ID = 7
-OTHER_USER_ID = 9
-
-
-class FakeApi:
-    """The part of aiograpi's Client that InstagramClient calls."""
-
-    def __init__(self) -> None:
-        self.username = ""
-        self.user_id: int | None = None
-        # The current names on Instagram, whatever the tool is configured with.
-        self.names = {TEST_USER_ID: "test_user", OTHER_USER_ID: "other_user"}
-        self.logins = 0
-        self.reads: list[str] = []
-        self.uploads: list[tuple[str, str, str]] = []
-        self.loaded_sessions = 0
-        self._media_ids = count(1)
-
-    def load_settings(self, path: Path) -> None:
-        self.loaded_sessions += 1
-        self.user_id = json.loads(path.read_text(encoding="utf-8"))["user_id"]
-
-    def dump_settings(self, path: Path) -> None:
-        path.write_text(json.dumps({"user_id": self.user_id}), encoding="utf-8")
-
-    async def login(self, username: str, password: str, relogin: bool = False, verification_code: str = "") -> bool:
-        self.logins += 1
-        self.username = username
-        self.user_id = next(user_id for user_id, name in self.names.items() if name == username)
-        return True
-
-    async def account_info(self) -> Account:
-        assert self.user_id is not None
-        return make_account(self.names[self.user_id])
-
-    async def photo_upload_to_story(self, path: Path, caption: str = "") -> SimpleNamespace:
-        return self._upload("photo story", path, caption)
-
-    async def video_upload_to_story(self, path: Path, caption: str, thumbnail: Path) -> SimpleNamespace:
-        return self._upload("video story", path, caption)
-
-    async def photo_upload(self, path: Path, caption: str) -> SimpleNamespace:
-        return self._upload("photo", path, caption)
-
-    async def clip_upload(self, path: Path, caption: str, thumbnail: Path) -> SimpleNamespace:
-        return self._upload("clip", path, caption)
-
-    async def story_viewers(self, story_pk: str) -> list[Viewer]:
-        self.reads.append("story_viewers")
-        return [Viewer(pk="8", has_liked=True)]
-
-    async def user_medias_paginated_v1(self, user_id: int, amount: int) -> tuple[list[Media], str]:
-        self.reads.append("user_medias_paginated_v1")
-        return [Media.model_construct(pk="2", media_type=1, like_count=5, comment_count=4)], ""
-
-    async def direct_threads(self, amount: int) -> list[DirectThread]:
-        self.reads.append("direct_threads")
-        return [make_thread({"id": "M1", "reel_share": story_reply(text="😂", media={"id": "1_7"})})]
-
-    async def direct_pending_inbox(self, amount: int) -> list[DirectThread]:
-        return []
-
-    def _upload(self, method: str, path: Path, caption: str) -> SimpleNamespace:
-        self.uploads.append((method, path.name, caption))
-        return SimpleNamespace(pk=next(self._media_ids))
-
-
-@pytest.fixture
-def api(monkeypatch: pytest.MonkeyPatch, set_env: Callable[[], Path]) -> FakeApi:
-    set_env()
-    fake = FakeApi()
-
-    def new_client(delay_range: list[int]) -> FakeApi:
-        # Each command starts signed out; only the session file carries the account over.
-        fake.user_id = None
-        return fake
-
-    monkeypatch.setattr("instagram_publisher.instagram_client.Client", new_client)
-    return fake
-
-
-@pytest.fixture
-def run(api: FakeApi, capsys: pytest.CaptureFixture[str]) -> Callable[..., list[str]]:
-    """Run a command that must succeed and return its output lines."""
-
-    def execute(*argv: str) -> list[str]:
-        assert main(argv) == 0
-        return capsys.readouterr().out.splitlines()
-
-    return execute
+from tests.fake_api import FakeApi
+from tests.helpers import (
+    LEGACY_DATABASE,
+    LEGACY_QUERIES,
+    OTHER_USER_ID,
+    TEST_USER_ID,
+    make_files,
+    query,
+    run_sql,
+)
 
 
 def test_publish_twice_as_story_then_as_post_and_show_stats(
@@ -204,3 +120,115 @@ def test_renamed_account_keeps_its_session(
     assert run("publish", str(images)) == ["posted  1.jpg"]
     assert run("sync") == ["1 media updated, 0 failed"]
     assert api.logins == 1
+
+
+def test_renamed_account_keeps_its_history(
+    api: FakeApi, images: Path, tmp_path: Path, run: Callable[..., list[str]], use_account: Callable[[str, int], None]
+) -> None:
+    make_files(images, "1.jpg")
+    folder = str(images)
+    use_account("test_user", TEST_USER_ID)
+    run("publish", folder)
+    run("publish", folder, "--as", "post")
+    run("sync")
+    rows = run("stats")
+    assert rows[0].endswith("  1 views  1 likes  1 replies  😂")
+
+    # Instagram shows the new name in another spelling than the settings.
+    for current, configured in (("New_Name", " new_name "), ("newer_name", "Newer_Name")):
+        api.names[TEST_USER_ID] = current
+        use_account(configured, TEST_USER_ID)
+        # No login command in between: publish confirms the new name itself.
+        assert run("publish", folder) == ["skip  1.jpg"]
+        assert run("publish", folder, "--as", "post", "--dry-run") == ["skip  1.jpg"]
+        assert run("sync") == ["2 media updated, 0 failed"]
+        assert run("stats") == rows
+    assert len(api.uploads) == 2
+
+    make_files(images, "2.jpg")
+    assert run("publish", folder) == ["skip  1.jpg", "posted  2.jpg"]
+    assert query(tmp_path / "cli.sqlite3", "SELECT account, account_id FROM posts ORDER BY rowid") == [
+        ("test_user", "7"),
+        ("test_user", "7"),
+        ("newer_name", "7"),
+    ]
+    assert query(tmp_path / "cli.sqlite3", "SELECT * FROM accounts") == [("7", "newer_name")]
+
+
+def test_name_taken_over_by_another_account_does_not_mix_their_posts(
+    api: FakeApi,
+    images: Path,
+    run: Callable[..., list[str]],
+    use_account: Callable[[str, int], None],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    make_files(images, "1.jpg")
+    folder = str(images)
+    use_account("test_user", TEST_USER_ID)
+    run("publish", folder)
+    api.names = {TEST_USER_ID: "new_name", OTHER_USER_ID: "test_user"}
+
+    use_account("test_user", OTHER_USER_ID)
+    # Offline, the name still stands for the account that last confirmed it.
+    assert run("publish", folder, "--dry-run") == ["skip  1.jpg"]
+    # The login finds out that it is another account now, which has not posted the file yet.
+    assert run("publish", folder) == ["posted  1.jpg"]
+    assert run("sync") == ["1 media updated, 0 failed"]
+    assert [row.endswith("not synced yet") for row in run("stats")] == [True, False]
+
+    use_account("new_name", TEST_USER_ID)
+    assert main(["publish", folder, "--dry-run"]) == 1
+    assert "start.bat login" in capsys.readouterr().err
+    assert run("login") == ["logged in as new_name"]
+    assert run("publish", folder, "--dry-run") == ["skip  1.jpg"]
+    assert run("publish", folder) == ["skip  1.jpg"]
+
+
+@pytest.mark.usefixtures("clock")
+def test_old_database_is_linked_once_and_survives_the_next_rename(
+    api: FakeApi,
+    images: Path,
+    tmp_path: Path,
+    run: Callable[..., list[str]],
+    use_account: Callable[[str, int], None],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    make_files(images, "1.jpg")
+    folder = str(images)
+    path = tmp_path / "cli.sqlite3"
+    run_sql(path, LEGACY_DATABASE)
+    sha256 = hashlib.sha256(b"1.jpg").hexdigest()
+    run_sql(path, f"UPDATE posts SET sha256 = '{sha256}' WHERE media_id = 'ZZZ'")
+    before = [query(path, sql) for sql in LEGACY_QUERIES]
+    rows = run("stats")
+    owners = "SELECT media_id, account_id FROM posts ORDER BY rowid"
+
+    use_account("test_user", TEST_USER_ID)
+    assert run("login") == ["logged in as test_user"]
+    signed_in = (api.logins, api.loaded_sessions)
+    link = ("link-history", "--from", " OLD_name ")
+    assert run(*link)[-1] == "3 posts to link, nothing changed yet. Add --apply to link"
+    assert {account_id for _, account_id in query(path, owners)} == {None}
+    assert run(*link, "--apply")[-1] == "3 posts linked"
+    assert run(*link, "--apply")[-1] == "0 posts linked"
+    # The posts of the other account are still unclear.
+    assert main(["publish", folder, "--dry-run"]) == 1
+    assert "stored under: 'Other_User'." in capsys.readouterr().err
+    assert (api.logins, api.loaded_sessions) == signed_in
+
+    use_account("other_user", OTHER_USER_ID)
+    run("login")
+    assert main([*link, "--apply"]) == 1
+    assert "already belong to account 7" in capsys.readouterr().err
+    assert run("link-history", "--from", "other_user", "--apply")[-1] == "1 posts linked"
+    linked = [("ZZZ", "7"), ("AAA", "7"), ("MMM", "9"), ("EXPIRED", "7")]
+    assert query(path, owners) == linked
+    assert run("publish", folder, "--dry-run") == ["post  1.jpg"]
+
+    api.names[TEST_USER_ID] = "new_name"
+    use_account("new_name", TEST_USER_ID)
+    assert run("publish", folder) == ["skip  1.jpg"]
+    assert api.uploads == []
+    assert query(path, owners) == linked
+    assert [query(path, sql) for sql in LEGACY_QUERIES] == before
+    assert run("stats") == rows

@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
-from aiograpi.exceptions import PhotoNotUpload, RateLimitError
+from aiograpi.exceptions import LoginRequired, PhotoNotUpload, RateLimitError
 from aiograpi.types import Media, Viewer
 
 from instagram_publisher.app_logger import AppLogger
@@ -13,7 +13,7 @@ from instagram_publisher.errors import InstagramError
 from instagram_publisher.instagram_client import InstagramClient
 from instagram_publisher.models import PostKind, Reply, StoryCounts, Totals, Upload
 from instagram_publisher.settings import Settings
-from tests.helpers import make_thread, story_reply
+from tests.helpers import OTHER_USER_ID, make_account, make_thread, story_reply
 
 IMAGE = Path("a.jpg")
 VIDEO = Path("a.mp4")
@@ -141,3 +141,15 @@ def test_failed_reads_become_instagram_errors(
     getattr(api, method).side_effect = RateLimitError("x")
     with pytest.raises(InstagramError, match="Try again later"):
         read(client)
+
+
+def test_login_required_makes_the_next_call_check_the_account_again(client: InstagramClient, api: MagicMock) -> None:
+    client.login()
+    api.story_viewers.side_effect = LoginRequired("logged out")
+    with pytest.raises(InstagramError):
+        client.story_counts("123")
+    with pytest.raises(InstagramError, match="Not logged in"):
+        _ = client.verified_account
+    api.account_info.return_value = make_account("other_user", OTHER_USER_ID)
+    with pytest.raises(InstagramError, match="other_user"):
+        client.login()

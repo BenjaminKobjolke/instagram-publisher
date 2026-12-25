@@ -1,5 +1,6 @@
 """Fixtures shared by the unit and integration tests."""
 
+import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -7,13 +8,15 @@ from unittest.mock import MagicMock
 import pytest
 from aiograpi import Client
 
+from instagram_publisher.collector import Collector
 from instagram_publisher.constants import ENV_STATISTICS_API_KEY, ENV_STATISTICS_API_URL
 from instagram_publisher.instagram_client import InstagramClient
+from instagram_publisher.models import StoryCounts
 from instagram_publisher.publisher import Publisher
 from instagram_publisher.settings import Settings
 from instagram_publisher.store import PostStore
 from instagram_publisher.video_tools import shrink_video, video_duration
-from tests.helpers import make_account
+from tests.helpers import LEGACY_DATABASE, NOW, TEST_ACCOUNT, TEST_USER_ID, make_account, open_store, run_sql
 
 
 @pytest.fixture
@@ -23,8 +26,16 @@ def settings(tmp_path: Path) -> Settings:
 
 @pytest.fixture
 def store(tmp_path: Path) -> Iterator[PostStore]:
-    with PostStore(tmp_path / "store.sqlite3") as opened:
+    with open_store(tmp_path / "store.sqlite3") as opened:
         yield opened
+
+
+@pytest.fixture
+def legacy_db(tmp_path: Path) -> Path:
+    """A database with the history of two accounts from before posts had an account number."""
+    path = tmp_path / "legacy.sqlite3"
+    run_sql(path, LEGACY_DATABASE)
+    return path
 
 
 @pytest.fixture
@@ -77,7 +88,7 @@ def api() -> MagicMock:
     mock.user_id = None
 
     async def login(*args: object, **kwargs: object) -> bool:
-        mock.user_id = 7
+        mock.user_id = TEST_USER_ID
         return True
 
     mock.login.side_effect = login
@@ -88,10 +99,27 @@ def api() -> MagicMock:
 @pytest.fixture
 def client() -> MagicMock:
     mock = MagicMock(spec=InstagramClient)
+    mock.verified_account = TEST_ACCOUNT
     mock.post.side_effect = lambda upload: f"ID-{upload.kind.value}-{upload.path.name}"
+    mock.story_replies.return_value = []
+    mock.story_counts.return_value = StoryCounts(views=3, likes=1)
+    mock.post_totals.return_value = {}
     return mock
 
 
 @pytest.fixture
 def publisher(client: MagicMock, store: PostStore, settings: Settings) -> Publisher:
     return Publisher(client, store, settings)
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
+    """Let every sync happen at NOW."""
+    mock = MagicMock(spec=time.time, return_value=NOW)
+    monkeypatch.setattr("instagram_publisher.collector.time.time", mock)
+    return mock
+
+
+@pytest.fixture
+def collector(client: MagicMock, store: PostStore, settings: Settings, clock: MagicMock) -> Collector:
+    return Collector(client, store, settings)

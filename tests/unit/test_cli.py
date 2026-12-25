@@ -2,6 +2,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import MagicMock, create_autospec, patch
 
@@ -13,7 +14,9 @@ from instagram_publisher.instagram_client import InstagramClient
 from instagram_publisher.models import InstagramRun, PostKind, RunDay, StoryCounts
 from instagram_publisher.store import PostStore
 from instagram_publisher.submitter import Submitter
-from tests.helpers import make_files, make_post
+from tests.helpers import TEST_ACCOUNT, make_files, make_post, open_store, query, run_sql
+
+ACCOUNTS = "SELECT account_id, username FROM accounts"
 
 
 @pytest.fixture(autouse=True)
@@ -37,7 +40,7 @@ def test_help_lists_the_commands(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as error:
         main(["--help"])
     assert error.value.code == 0
-    assert "{stats,login,publish,sync,listen,submit}" in capsys.readouterr().out
+    assert "{stats,login,link-history,publish,sync,listen,submit}" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("argv", [[], ["nope"]])
@@ -53,7 +56,8 @@ def client() -> Iterator[MagicMock]:
     opened: MagicMock = create_autospec(InstagramClient, instance=True)
     opened.__enter__.return_value = opened
     opened.__exit__.return_value = None
-    opened.login.return_value = "test_user"
+    opened.login.return_value = "Test_User"
+    opened.verified_account = replace(TEST_ACCOUNT, username="Test_User")
     with patch("instagram_publisher.cli.InstagramClient", autospec=True, return_value=opened):
         yield opened
 
@@ -63,17 +67,38 @@ def test_login_passes_the_code_and_prints_the_user_name(
     argv: list[str], code: str, client: MagicMock, db_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert main(argv) == 0
-    assert capsys.readouterr().out == "logged in as test_user\n"
+    assert capsys.readouterr().out == "logged in as Test_User\n"
     assert client.login.call_args.args[0] == code
-    assert not db_path.exists()
+    assert query(db_path, ACCOUNTS) == [("7", "test_user")]
 
 
-def test_login_failure_returns_one(client: MagicMock, capsys: pytest.CaptureFixture[str]) -> None:
+def test_login_failure_returns_one_and_registers_nothing(
+    client: MagicMock, db_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     client.login.side_effect = InstagramError("IG_PASSWORD is wrong")
-    assert main(["login"]) == 1
+    with patch.object(PostStore, "__exit__", autospec=True, side_effect=PostStore.__exit__) as closed:
+        assert main(["login"]) == 1
+    closed.assert_called_once()
     captured = capsys.readouterr()
     assert captured.out == ""
     assert "IG_PASSWORD is wrong" in captured.err
+    assert query(db_path, ACCOUNTS) == []
+
+
+def test_login_with_an_unknown_database_does_not_contact_instagram(client: MagicMock, db_path: Path) -> None:
+    run_sql(db_path, "CREATE TABLE notes (text TEXT);")
+    assert main(["login"]) == 1
+    client.login.assert_not_called()
+
+
+def test_login_that_cannot_be_registered_returns_one(
+    client: MagicMock, db_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with PostStore(db_path):
+        pass
+    run_sql(db_path, "CREATE TRIGGER fail BEFORE INSERT ON accounts BEGIN SELECT RAISE(ABORT, 'broken'); END;")
+    assert main(["login"]) == 1
+    assert capsys.readouterr().out == ""
 
 
 def test_login_asks_for_a_challenge_code_on_the_terminal(client: MagicMock) -> None:
@@ -172,9 +197,9 @@ def test_failed_publish_returns_one_and_keeps_the_earlier_lines(
 
 @pytest.fixture
 def live_stories(db_path: Path) -> None:
-    with PostStore(db_path) as store:
+    with open_store(db_path) as store:
         for media_id in ("1", "2"):
-            store.add_post(make_post(media_id, "test_user", posted_at=int(time.time())))
+            store.add_post(make_post(media_id, posted_at=int(time.time())))
 
 
 @pytest.mark.usefixtures("live_stories")

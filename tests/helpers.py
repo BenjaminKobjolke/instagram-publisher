@@ -1,24 +1,110 @@
 """Builders shared by the unit and integration tests."""
 
+import sqlite3
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 
 from aiograpi.types import Account, DirectMessage, DirectThread
 
-from instagram_publisher.models import Post, PostKind
+from instagram_publisher.models import AccountIdentity, Post, PostKind, Totals
+from instagram_publisher.store import PostStore
 
 NOW = 1_800_000_000
+TEST_USER_ID = 7
+OTHER_USER_ID = 9
+TEST_ACCOUNT = AccountIdentity(str(TEST_USER_ID), "test_user")
+OTHER_ACCOUNT = AccountIdentity(str(OTHER_USER_ID), "other_user")
+
+# The tables of a database from before posts had an account number, as that version created them.
+LEGACY_POSTS = """
+CREATE TABLE posts (
+    media_id TEXT PRIMARY KEY,
+    account TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    file_path TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    posted_at INTEGER NOT NULL
+);
+"""
+LEGACY_REPLIES = """
+CREATE TABLE replies (
+    media_id TEXT NOT NULL REFERENCES posts(media_id),
+    reply_id TEXT NOT NULL,
+    text TEXT NOT NULL,
+    PRIMARY KEY (media_id, reply_id)
+);
+"""
+LEGACY_TOTALS = """
+CREATE TABLE totals (
+    media_id TEXT NOT NULL REFERENCES posts(media_id),
+    day TEXT NOT NULL,
+    views INTEGER,
+    likes INTEGER NOT NULL,
+    replies INTEGER NOT NULL,
+    PRIMARY KEY (media_id, day)
+);
+"""
+# Two accounts, posts of the same second that are not in alphabetical order, and long expired media.
+LEGACY_ROWS = f"""
+INSERT INTO posts VALUES
+    ('ZZZ', 'old_name', 'story', 'D:/media/z.jpg', 'hash-z', {NOW}),
+    ('AAA', 'old_name', 'post', 'D:/media/a.jpg', 'hash-a', {NOW}),
+    ('MMM', 'Other_User', 'post', 'D:/media/m.mp4', 'hash-m', {NOW}),
+    ('EXPIRED', 'old_name', 'story', 'D:/media/e.jpg', 'hash-e', 1000);
+INSERT INTO replies VALUES ('ZZZ', 'R2', 'first words'), ('ZZZ', 'R1', '\U0001f602'), ('MMM', 'R1', 'other');
+INSERT INTO totals VALUES
+    ('ZZZ', '2026-01-02', 7, 2, 1), ('ZZZ', '2026-01-01', 5, 1, 0),
+    ('AAA', '2026-01-02', NULL, 3, 0), ('EXPIRED', '2025-01-01', 100, 9, 4), ('MMM', '2026-01-01', 1, 1, 1);
+"""
+LEGACY_DATABASE = LEGACY_POSTS + LEGACY_REPLIES + LEGACY_TOTALS + LEGACY_ROWS
+# Everything such a database holds; nothing may ever change it.
+LEGACY_QUERIES = (
+    "SELECT rowid, media_id, account, kind, file_path, sha256, posted_at FROM posts ORDER BY rowid",
+    "SELECT rowid, * FROM replies ORDER BY rowid",
+    "SELECT rowid, * FROM totals ORDER BY rowid",
+)
+
+# Turns stored posts into those of a database from before posts had an account number.
+UNLINK_POSTS = "UPDATE posts SET account_id = NULL;"
+
+
+def run_sql(path: Path, script: str) -> None:
+    """Change a database file without PostStore."""
+    with closing(sqlite3.connect(path)) as connection:
+        connection.executescript(script)
+
+
+def query(path: Path, sql: str) -> list[tuple[object, ...]]:
+    with closing(sqlite3.connect(path)) as connection:
+        return connection.execute(sql).fetchall()
+
+
+def open_store(path: Path) -> PostStore:
+    """Open a store that knows both test accounts, so that it accepts their posts."""
+    store = PostStore(path)
+    for account in (TEST_ACCOUNT, OTHER_ACCOUNT):
+        store.history.register(account)
+    return store
 
 
 def make_post(
     media_id: str = "AAA",
-    account: str = "test",
+    account: AccountIdentity = TEST_ACCOUNT,
     kind: PostKind = PostKind.STORY,
     file_path: str = "01.jpg",
     sha256: str = "hash",
     posted_at: int = NOW,
 ) -> Post:
-    return Post(media_id, account, kind, file_path, sha256, posted_at)
+    return Post(media_id, account.username, kind, file_path, sha256, posted_at, account.account_id)
+
+
+def add_media(store: PostStore, media_id: str, kind: PostKind = PostKind.STORY, age: int = 0) -> None:
+    store.add_post(make_post(media_id, kind=kind, file_path=f"{media_id}.jpg", posted_at=NOW - age))
+
+
+def saved_totals(store: PostStore) -> dict[str, Totals | None]:
+    return {entry.post.media_id: entry.totals for entry in store.stats()}
 
 
 def make_files(folder: Path, *names: str) -> None:
@@ -26,9 +112,9 @@ def make_files(folder: Path, *names: str) -> None:
         (folder / name).write_bytes(name.encode())
 
 
-def make_account(username: str) -> Account:
+def make_account(username: str, account_id: int | str = TEST_USER_ID) -> Account:
     return Account(
-        pk="7",
+        pk=str(account_id),
         username=username,
         full_name="",
         is_private=False,
