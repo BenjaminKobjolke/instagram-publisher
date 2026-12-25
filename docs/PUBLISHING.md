@@ -128,8 +128,12 @@ so Instagram sees the same device each time. If Instagram rejects the session, t
 
 - **The session file is a login secret.** Whoever has it can use the account without the password. Never share or commit
   it. Git ignores `session*.json` in this repository; give a file with another name a place outside of it.
-- Use another file for another `IG_USERNAME`. The tool does not check that a saved session belongs to the user name, so
-  it would post with the old account.
+- **Each account needs its own file.** Before anything is posted or read, the tool asks Instagram whose account is signed
+  in and compares its current name with `IG_USERNAME`, ignoring upper and lower case. If they differ, it stops and leaves
+  the session file unchanged; `listen` logs the error and tries again in the next round. For a saved session this is the one request that checks the session anyway. After a login
+  with the password it is one more.
+- **After you rename the account, only update `IG_USERNAME`.** The session stays valid. The database keeps earlier posts
+  under the old name, so `sync` no longer updates them, and `publish` does not recognize them as already posted.
 - Deleting the file makes the next login look like a new device, and Instagram may ask for a confirmation.
 - Only `login` prompts. The other commands stop with a message when Instagram wants a code.
 
@@ -141,6 +145,7 @@ Used with aiograpi 2.1.25. All of them are in `instagram_client.py`.
 |---|---|
 | Load and save the session | `load_settings`, `dump_settings` |
 | Log in | `login` |
+| Whose account is signed in | `account_info` |
 | Post a photo story | `photo_upload_to_story` |
 | Post a video story | `video_upload_to_story` |
 | Post a photo to the feed | `photo_upload` |
@@ -174,6 +179,8 @@ SQLite file at `DB_PATH`. The tool rejects a database with another schema instea
 | `Instagram asks to wait` | Instagram limits or blocks the action for now. Stop `listen` and wait some hours before you try again. |
 | `Instagram asks for a new password` | Change it in the Instagram app, then update `IG_PASSWORD` |
 | `The session file … is damaged` | Delete it and run `start.bat login` |
+| `Instagram is signed in as …, but IG_USERNAME is …` | The session belongs to another account, or the account was renamed. See [Login and session file](#login-and-session-file). |
+| `Instagram did not say which account is signed in` | Nothing was posted or read. Try again later. If it stays, update aiograpi with `update.bat`. |
 | `Instagram sent an unusable …` | Instagram changed an answer. Update aiograpi with `update.bat`. |
 | Other messages such as `ClientUnknownError: …` | Errors of aiograpi or the network. Check the connection and try again. |
 | `Nothing was posted. Fix or remove these files` | Convert, shorten or remove the named files, then run `publish` again |

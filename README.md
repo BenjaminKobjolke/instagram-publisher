@@ -27,15 +27,21 @@ Python packages: `aiograpi`, `pydantic`.
    | Variable | Meaning |
    |---|---|
    | `DB_PATH` | SQLite file for posts and statistics. It is created when it is missing. |
-   | `IG_USERNAME` | Your Instagram user name |
+   | `IG_USERNAME` | Your current Instagram user name, not the email address or phone number |
    | `IG_PASSWORD` | Your Instagram password. Put one with special characters such as `$` or `#` in single quotes. |
-   | `SESSION_PATH` | File that keeps the login session. **It is a login secret like the password: never share or commit it.** Choose another file when you change `IG_USERNAME`. |
+   | `SESSION_PATH` | File that keeps the login session. **It is a login secret like the password: never share or commit it.** Each account needs its own file. |
    | `LOG_LEVEL` | `DEBUG`, `INFO`, `WARNING` or `ERROR`. Optional, the default is `INFO`. |
 
    Every command needs all variables except `LOG_LEVEL`. For the two optional ones of statistics-api, see
    [below](#statistics-api-optional). Relative paths depend on the folder you start the tool from, so use absolute ones
    to start it from anywhere.
 3. Run `start.bat login`. With two-factor authentication, run `start.bat login --code <code>`.
+
+**Another account:** change `IG_USERNAME`, `IG_PASSWORD` and `SESSION_PATH`. If the saved session belongs to another
+account than `IG_USERNAME`, `login`, `publish` and `sync` stop with an error that names the session file and leave it
+unchanged. `listen` logs that error every round and reads nothing.
+
+**Renamed account:** only update `IG_USERNAME`. The saved session stays valid.
 
 ## Usage
 
