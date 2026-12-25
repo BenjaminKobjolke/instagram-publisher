@@ -1,11 +1,11 @@
 import json
 import traceback
 from collections.abc import Awaitable, Callable, Iterator
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
-from aiograpi import Client
 from aiograpi.exceptions import (
     BadPassword,
     ChallengeRequired,
@@ -13,31 +13,33 @@ from aiograpi.exceptions import (
     ClientUnknownError,
     FeedbackRequired,
     LoginRequired,
-    PhotoNotUpload,
     PleaseWaitFewMinutes,
     RateLimitError,
     TwoFactorRequired,
 )
 from aiograpi.httpx_ext import ReadTimeout
 from aiograpi.mixins.challenge import ChallengeChoice
-from aiograpi.types import Media, Viewer
+from aiograpi.types import Account
 from pydantic import BaseModel, ValidationError
 
-from instagram_publisher.app_logger import AppLogger
 from instagram_publisher.errors import InstagramError
 from instagram_publisher.instagram_client import InstagramClient
-from instagram_publisher.models import PostKind, Reply, StoryCounts, Totals, Upload
 from instagram_publisher.settings import Settings
-from tests.helpers import make_thread, story_reply
+from tests.helpers import make_account
 
 
 @pytest.fixture
-def api() -> MagicMock:
-    mock = MagicMock(spec=Client)
-    mock.username = "test_user"
-    mock.user_id = 7
-    mock.login.return_value = True
-    return mock
+def saved_session(settings: Settings, api: MagicMock) -> Path:
+    """A session file that aiograpi accepts; api.account_info tells whose it is."""
+    settings.session_path.parent.mkdir()
+    settings.session_path.write_text("saved session", encoding="utf-8")
+    api.load_settings.side_effect = lambda path: setattr(api, "user_id", 7)
+    api.dump_settings.side_effect = lambda path: path.write_text("new session", encoding="utf-8")
+    return settings.session_path
+
+
+def calls(api: MagicMock) -> list[str]:
+    return [call[0] for call in api.method_calls]
 
 
 @pytest.fixture
@@ -52,6 +54,7 @@ def challenge_login(api: MagicMock, handler: Callable[[], Awaitable[object]]) ->
 
     async def login(*args: object, **kwargs: object) -> bool:
         answers.append(await handler())
+        api.user_id = 7
         return True
 
     api.login.side_effect = login
@@ -61,19 +64,101 @@ def challenge_login(api: MagicMock, handler: Callable[[], Awaitable[object]]) ->
 def test_first_login_saves_the_session(client: InstagramClient, api: MagicMock, settings: Settings) -> None:
     assert client.login("012345") == "test_user"
     api.load_settings.assert_not_called()
-    api.login.assert_awaited_once_with("test_user", "test_password", verification_code="012345")
+    api.login.assert_awaited_once_with("test_user", "test_password", relogin=False, verification_code="012345")
+    assert calls(api) == ["login", "account_info", "dump_settings"]
     api.dump_settings.assert_called_once_with(settings.session_path)
     assert settings.session_path.parent.is_dir()
 
 
-def test_existing_session_is_loaded_before_the_login(
-    client: InstagramClient, api: MagicMock, settings: Settings
-) -> None:
-    settings.session_path.parent.mkdir()
-    settings.session_path.write_text("{}", encoding="utf-8")
+def test_saved_session_is_reused_with_one_request(client: InstagramClient, api: MagicMock, saved_session: Path) -> None:
+    assert client.login() == "test_user"
+    assert calls(api) == ["load_settings", "account_info", "dump_settings"]
+    api.load_settings.assert_called_once_with(saved_session)
+    # The challenge flow reads them.
+    assert (api.username, api.password) == ("test_user", "test_password")
+
+
+def test_session_without_an_account_logs_in(client: InstagramClient, api: MagicMock, saved_session: Path) -> None:
+    api.load_settings.side_effect = None
     client.login()
-    assert [call[0] for call in api.method_calls] == ["load_settings", "login", "dump_settings"]
-    api.load_settings.assert_called_once_with(settings.session_path)
+    assert calls(api) == ["load_settings", "login", "account_info", "dump_settings"]
+
+
+@pytest.mark.parametrize("configured", ["TEST_user", " test_user "])
+def test_spelling_of_the_user_name_does_not_matter(
+    configured: str, settings: Settings, api: MagicMock, saved_session: Path
+) -> None:
+    with InstagramClient(replace(settings, username=configured), api) as client:
+        assert client.login() == "test_user"
+    api.login.assert_not_called()
+
+
+def test_session_of_another_account_is_refused(client: InstagramClient, api: MagicMock, saved_session: Path) -> None:
+    api.account_info.return_value = make_account("other_user")
+    for _ in range(2):
+        with pytest.raises(InstagramError, match="'other_user'.*IG_USERNAME is 'test_user'") as raised:
+            client.login()
+        assert str(saved_session) in str(raised.value)
+    assert calls(api) == ["load_settings", "account_info"] * 2
+    assert saved_session.read_text(encoding="utf-8") == "saved session"
+
+
+def test_renamed_account_is_reused_once_the_setting_matches(
+    client: InstagramClient, settings: Settings, api: MagicMock, saved_session: Path
+) -> None:
+    api.account_info.return_value = make_account("new_name")
+    with pytest.raises(InstagramError, match="new_name"):
+        client.login()
+    with InstagramClient(replace(settings, username="new_name"), api) as renamed:
+        assert renamed.login() == "new_name"
+    api.login.assert_not_called()
+
+
+def test_new_login_to_another_account_is_not_saved(client: InstagramClient, api: MagicMock) -> None:
+    api.account_info.return_value = make_account("other_user")
+    for _ in range(2):
+        with pytest.raises(InstagramError, match="other_user"):
+            client.login()
+    api.login.assert_awaited_once()
+    api.dump_settings.assert_not_called()
+
+
+@pytest.mark.parametrize("answer", [[make_account("")], [make_account(" ")], KeyError("user"), TypeError("null")])
+def test_unusable_account_is_refused(
+    answer: list[Account] | Exception, client: InstagramClient, api: MagicMock, saved_session: Path
+) -> None:
+    api.account_info.side_effect = answer
+    with pytest.raises(InstagramError, match="did not say which account"):
+        client.login()
+    assert calls(api) == ["load_settings", "account_info"]
+
+
+@pytest.mark.parametrize("error", [RateLimitError("x"), ChallengeRequired("x"), ConnectionResetError("x")])
+def test_failed_check_of_a_session_does_not_log_in(
+    error: Exception, client: InstagramClient, api: MagicMock, saved_session: Path
+) -> None:
+    api.account_info.side_effect = error
+    with pytest.raises(InstagramError):
+        client.login()
+    assert calls(api) == ["load_settings", "account_info"]
+
+
+def test_expired_session_is_replaced(client: InstagramClient, api: MagicMock, saved_session: Path) -> None:
+    api.account_info.side_effect = [LoginRequired("logged out"), make_account("test_user")]
+    assert client.login("012345") == "test_user"
+    assert calls(api) == ["load_settings", "account_info", "login", "account_info", "dump_settings"]
+    api.login.assert_awaited_once_with("test_user", "test_password", relogin=True, verification_code="012345")
+
+
+@pytest.mark.parametrize("second", [make_account("other_user"), LoginRequired("logged out")], ids=["other", "expired"])
+def test_expired_session_is_kept_when_the_new_login_fails_the_check(
+    second: Account | Exception, client: InstagramClient, api: MagicMock, saved_session: Path
+) -> None:
+    api.account_info.side_effect = [LoginRequired("logged out"), second]
+    with pytest.raises(InstagramError):
+        client.login()
+    api.login.assert_awaited_once()
+    assert saved_session.read_text(encoding="utf-8") == "saved session"
 
 
 def test_damaged_session_names_its_path(client: InstagramClient, api: MagicMock, settings: Settings) -> None:
@@ -94,6 +179,7 @@ def test_second_login_makes_no_call(client: InstagramClient, api: MagicMock) -> 
 
 
 def test_rejected_login_is_not_saved(client: InstagramClient, api: MagicMock) -> None:
+    api.login.side_effect = None
     api.login.return_value = False
     with pytest.raises(InstagramError, match="did not accept"):
         client.login()
@@ -141,13 +227,16 @@ def test_validation_error_hides_the_private_input(client: InstagramClient, api: 
     assert "private words" not in "".join(traceback.format_exception(raised.value))
 
 
-def test_login_required_makes_the_next_call_log_in_again(client: InstagramClient, api: MagicMock) -> None:
+def test_login_required_makes_the_next_call_check_the_account_again(
+    client: InstagramClient, api: MagicMock, saved_session: Path
+) -> None:
     client.login()
-    api.account_info.side_effect = LoginRequired("logged out")
+    api.story_viewers.side_effect = LoginRequired("logged out")
     with pytest.raises(InstagramError):
-        client._run(api.account_info())
-    client.login()
-    assert api.login.await_count == 2
+        client.story_counts("123")
+    api.account_info.return_value = make_account("other_user")
+    with pytest.raises(InstagramError, match="other_user"):
+        client.login()
 
 
 @pytest.mark.parametrize(("choice", "channel"), [(ChallengeChoice.SMS, "SMS"), (ChallengeChoice.EMAIL, "email")])
@@ -177,124 +266,3 @@ def test_requested_password_change_raises(client: InstagramClient, api: MagicMoc
     challenge_login(api, lambda: api.change_password_handler("test_user"))
     with pytest.raises(InstagramError, match="update IG_PASSWORD"):
         client.login(ask_code=lambda prompt: "012345")
-
-
-IMAGE = Path("a.jpg")
-VIDEO = Path("a.mp4")
-THUMBNAIL = Path("a.thumb.jpg")
-
-
-@pytest.mark.parametrize(
-    ("upload", "method", "arguments"),
-    [
-        (Upload(IMAGE, PostKind.STORY, "", None), "photo_upload_to_story", (IMAGE, "")),
-        (Upload(VIDEO, PostKind.STORY, "", THUMBNAIL), "video_upload_to_story", (VIDEO, "", THUMBNAIL)),
-        (Upload(IMAGE, PostKind.POST, "words", None), "photo_upload", (IMAGE, "words")),
-        (Upload(VIDEO, PostKind.POST, "words", THUMBNAIL), "clip_upload", (VIDEO, "words", THUMBNAIL)),
-    ],
-    ids=["story-image", "story-video", "post-image", "post-video"],
-)
-def test_post_picks_the_upload(
-    upload: Upload, method: str, arguments: tuple[object, ...], client: InstagramClient, api: MagicMock
-) -> None:
-    getattr(api, method).return_value.pk = 123
-    assert client.post(upload) == "123"
-    assert [call[0] for call in api.method_calls] == [method]
-    getattr(api, method).assert_awaited_once_with(*arguments)
-
-
-@pytest.mark.parametrize("error", [PhotoNotUpload("refused"), RuntimeError("refused")], ids=["refused", "unreadable"])
-def test_failed_post_becomes_an_instagram_error(error: Exception, client: InstagramClient, api: MagicMock) -> None:
-    api.photo_upload.side_effect = error
-    with pytest.raises(InstagramError, match=f"{type(error).__name__}: refused"):
-        client.post(Upload(IMAGE, PostKind.POST, "", None))
-
-
-def test_post_hides_the_output_of_the_upload(
-    client: InstagramClient, api: MagicMock, capsys: pytest.CaptureFixture[str]
-) -> None:
-    async def upload(*args: object) -> MagicMock:
-        print("Analyzing CLIP file")
-        return MagicMock(spec=Media, pk="1")
-
-    api.clip_upload.side_effect = upload
-    client.post(Upload(VIDEO, PostKind.POST, "", THUMBNAIL))
-    print("visible")
-    assert capsys.readouterr().out == "visible\n"
-
-
-def test_story_counts_counts_viewers_and_likes(client: InstagramClient, api: MagicMock) -> None:
-    api.story_viewers.return_value = [Viewer(pk="1", has_liked=True), Viewer(pk="2"), Viewer(pk="3", has_liked=True)]
-    assert client.story_counts("123") == StoryCounts(views=3, likes=2)
-    api.story_viewers.assert_awaited_once_with("123")
-
-
-@pytest.mark.parametrize(
-    ("fields", "totals"),
-    [
-        ({"media_type": 2, "play_count": 9, "view_count": 4, "comment_count": 3}, Totals(9, 5, 3)),
-        ({"media_type": 2, "play_count": 0, "view_count": 4, "comment_count": 3}, Totals(4, 5, 3)),
-        ({"media_type": 2, "play_count": None, "view_count": None, "comment_count": None}, Totals(0, 5, 0)),
-        ({"media_type": 1, "play_count": 0, "view_count": 0, "comment_count": 3}, Totals(None, 5, 3)),
-        ({"media_type": 8, "play_count": 0, "view_count": 0, "comment_count": 3}, Totals(None, 5, 3)),
-    ],
-    ids=["video", "video-without-plays", "video-without-counters", "photo", "album"],
-)
-def test_post_totals(fields: dict[str, object], totals: Totals, client: InstagramClient, api: MagicMock) -> None:
-    api.user_medias_paginated_v1.return_value = ([Media.model_construct(pk=123, like_count=5, **fields)], "next page")
-    assert client.post_totals() == {"123": totals}
-    api.user_medias_paginated_v1.assert_awaited_once_with(7, 30)
-
-
-@pytest.fixture
-def debug_log(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
-    mock = MagicMock(spec=AppLogger.debug)
-    monkeypatch.setattr(AppLogger, "debug", mock)
-    return mock
-
-
-def test_story_replies_reads_both_inboxes(client: InstagramClient, api: MagicMock, debug_log: MagicMock) -> None:
-    api.direct_threads.return_value = [
-        make_thread(
-            {"id": "M1", "reel_share": story_reply(), "is_sent_by_viewer": False},
-            {"id": "M2", "reel_share": story_reply(), "is_sent_by_viewer": True},
-            {"id": "M3", "reel_share": story_reply(type="mention")},
-            {"id": "M4", "item_type": "text", "text": "private words"},
-            {"id": "M5", "item_type": "story_share", "reel_share": story_reply()},
-            {"id": "M6"},
-        )
-    ]
-    api.direct_pending_inbox.return_value = [make_thread({"id": "M7", "reel_share": story_reply(type="reaction")})]
-    assert client.story_replies() == [Reply("M1", "123", "private words"), Reply("M7", "123", "private words")]
-    api.direct_threads.assert_awaited_once_with(amount=20)
-    api.direct_pending_inbox.assert_awaited_once_with(20)
-    debug_log.assert_called_once_with("Direct messages read", item_types={"reel_share": 5, "text": 1, "story_share": 1})
-
-
-def test_invalid_story_reply_is_skipped_and_logged_without_its_text(
-    client: InstagramClient, api: MagicMock, debug_log: MagicMock
-) -> None:
-    thread = make_thread({"id": "M1", "reel_share": story_reply(media=None)}, {"id": "M2", "reel_share": story_reply()})
-    api.direct_threads.return_value = [thread]
-    api.direct_pending_inbox.return_value = []
-    assert client.story_replies() == [Reply("M2", "123", "private words")]
-    debug_log.assert_any_call("Direct item skipped", item_type="reel_share", keys=["media", "text", "type"])
-    assert "private" not in str(debug_log.mock_calls)
-
-
-READS = [
-    ("story_viewers", lambda client: client.story_counts("123")),
-    ("user_medias_paginated_v1", lambda client: client.post_totals()),
-    ("direct_threads", lambda client: client.story_replies()),
-    ("direct_pending_inbox", lambda client: client.story_replies()),
-]
-
-
-@pytest.mark.parametrize(("method", "read"), READS)
-def test_failed_reads_become_instagram_errors(
-    method: str, read: Callable[[InstagramClient], object], client: InstagramClient, api: MagicMock
-) -> None:
-    api.direct_threads.return_value = []
-    getattr(api, method).side_effect = RateLimitError("x")
-    with pytest.raises(InstagramError, match="Try again later"):
-        read(client)

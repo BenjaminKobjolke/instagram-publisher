@@ -3,7 +3,7 @@
 from datetime import UTC, datetime
 from pathlib import Path
 
-from aiograpi.types import DirectMessage, DirectThread
+from aiograpi.types import Account, DirectMessage, DirectThread
 
 from instagram_publisher.models import Post, PostKind
 
@@ -24,6 +24,18 @@ def make_post(
 def make_files(folder: Path, *names: str) -> None:
     for name in names:
         (folder / name).write_bytes(name.encode())
+
+
+def make_account(username: str) -> Account:
+    return Account(
+        pk="7",
+        username=username,
+        full_name="",
+        is_private=False,
+        profile_pic_url="https://example.invalid/a.jpg",
+        is_verified=False,
+        is_business=False,
+    )
 
 
 def make_thread(*messages: dict[str, object]) -> DirectThread:

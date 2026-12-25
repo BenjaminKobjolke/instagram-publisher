@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
+from aiograpi import Client
 
 from instagram_publisher.constants import ENV_STATISTICS_API_KEY, ENV_STATISTICS_API_URL
 from instagram_publisher.instagram_client import InstagramClient
@@ -12,6 +13,7 @@ from instagram_publisher.publisher import Publisher
 from instagram_publisher.settings import Settings
 from instagram_publisher.store import PostStore
 from instagram_publisher.video_tools import shrink_video, video_duration
+from tests.helpers import make_account
 
 
 @pytest.fixture
@@ -65,6 +67,21 @@ def shrink(monkeypatch: pytest.MonkeyPatch, duration: MagicMock) -> MagicMock:
     mock = MagicMock(spec=shrink_video, side_effect=lambda source, target: target.write_bytes(b"tiny"))
     monkeypatch.setattr("instagram_publisher.publisher.MAX_FILE_BYTES", 5)
     monkeypatch.setattr("instagram_publisher.publisher.shrink_video", mock)
+    return mock
+
+
+@pytest.fixture
+def api() -> MagicMock:
+    """A new aiograpi client: it has no account until a login succeeds or a session is loaded."""
+    mock = MagicMock(spec=Client)
+    mock.user_id = None
+
+    async def login(*args: object, **kwargs: object) -> bool:
+        mock.user_id = 7
+        return True
+
+    mock.login.side_effect = login
+    mock.account_info.return_value = make_account("test_user")
     return mock
 
 
