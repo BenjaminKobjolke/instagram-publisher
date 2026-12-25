@@ -1,0 +1,209 @@
+# Publishing and Tracking
+
+How the tool posts images and videos to Instagram and records views, likes and replies. For setup, the command overview
+and the warning about the private API, see the [README](../README.md).
+
+Not everything here has been seen with a real account yet, see [Not yet confirmed](#not-yet-confirmed).
+
+## How the commands work together
+
+| Command | Runs | Asks Instagram for | Writes |
+|---|---|---|---|
+| `login` | Once | A login, or a check of the saved session | Session file |
+| `publish <path>` | Until all files are posted | A login, then one upload per file | Session file, `posts` |
+| `sync` | Once | A login, then viewers and chats for stories, the newest own posts for feed posts | Session file, `replies`, `totals` |
+| `listen` | Until Ctrl-C | The same as `sync`, every 15 minutes | The same as `sync` |
+| `stats` | Once | Nothing, reads the database only | Nothing |
+
+`publish --dry-run` does not log in either. Every command except `login` creates the database when it is missing.
+
+`sync` reads the media that this tool posted with the current `IG_USERNAME` and that are still live: stories for 24
+hours, feed posts for 30 days. If no story is live, it does not read the chats. If no feed post is live, it does not
+read the posts. `stats` shows the posts of all accounts in the database.
+
+`listen` waits 15 minutes after each round, also after a failed one. Reading more often could get the account flagged as
+automated. For the same reason aiograpi waits 1 to 3 seconds between requests.
+
+Results are printed to stdout. Everything else is logged to stderr, one JSON object per line. `listen` prints nothing to
+stdout, its results are in the log.
+
+## Publishing
+
+1. Take the given file, or list the files of the given folder, sorted by filename. In a folder, subfolders, `.txt`
+   files, names starting with `.`, `Thumbs.db` and `desktop.ini` are ignored.
+2. Check every file: format, size, video length and caption. If one cannot be posted, stop. The error names all of them.
+3. Skip files whose SHA-256 hash matches a live post of the same account and the same kind, or an earlier file in the
+   folder. The same image can therefore be posted once as a story and once to the feed.
+4. Log in.
+5. Shrink the videos that are too large and make a thumbnail for every video. If one fails, nothing is posted.
+6. Post one file at a time and record it before sending the next.
+
+`--dry-run` stops after step 3. It marks files for step 5 with `(will be shrunk)` and shows the start of each caption.
+
+Publishing stops at the first error, because continuing would break the order. There is no automatic retry: after a
+timeout the file may already be online. Check in Instagram, then run the same command again to continue with the files
+that were not recorded. If the last file did go online, move it out of the folder first, otherwise it is posted twice.
+
+### Progress
+
+Each step is logged, with the elapsed time every 10 seconds while a file is being shrunk or sent. Example, without the
+`time` and `level` fields:
+
+```
+{"message": "Shrinking video", "file": "clip.mp4"}
+{"message": "Video shrunk", "file": "clip.mp4", "size_mb": 10.5}
+{"message": "Sending to Instagram", "file": "clip.mp4"}
+{"message": "Sending to Instagram, still running", "file": "clip.mp4", "seconds": 10}
+```
+
+## Captions
+
+Only feed posts have a caption, with at most 2200 characters. For each file:
+
+1. If a text file with the same name exists, such as `beach.txt` for `beach.jpg`, its content is the caption, even when
+   it is empty. It must be UTF-8.
+2. Otherwise the text of `--caption` is used, or no caption without that option.
+
+For stories, text files are not read, and `--caption` is an error.
+
+## Photos
+
+aiograpi prepares every photo before the upload: it scales it down, converts it to JPEG and fills transparent areas with
+white. It also cuts off the edges, evenly on both sides, when the photo is outside these formats (width to height):
+
+| | Tallest | Widest |
+|---|---|---|
+| Feed post | 4:5 | 1.91:1 |
+| Story | 9:16 | 1.91:1 |
+
+A 9:16 photo therefore loses its top and bottom in the feed. These rules are from the source of aiograpi 2.1.25. What
+Instagram itself does with a story photo that is not 9:16 is [not yet confirmed](#not-yet-confirmed).
+
+## Videos
+
+Every video needs `ffmpeg` and `ffprobe` on the `PATH`, also a small one, because its length is measured and its first
+frame becomes the thumbnail.
+
+| | Story | Feed post (Reel) |
+|---|---|---|
+| Longest video | 60 seconds | 15 minutes |
+| Largest file without shrinking | 100 MB | 100 MB |
+
+Videos that are too long are rejected, not split. Larger files are shrunk. The copy is written to a temporary folder and
+deleted after the run. The original stays unchanged, and its path and hash are recorded, so the next run skips it.
+
+The copy is H.264 with AAC sound. Its short side has at most 1080 pixels, and smaller videos are not enlarged. The bitrate
+limit follows from the length, so that the copy stays below 100 MB.
+
+## What the numbers mean
+
+| | Story | Photo in the feed | Reel |
+|---|---|---|---|
+| Views | People who viewed it | `-`, Instagram does not provide them here | Plays, one person can count several times |
+| Likes | Viewers who liked it | Likes | Likes |
+| Replies | Text replies and emoji reactions sent as messages, each one counted | Comments | Comments |
+
+- **Story replies** are searched in the 20 newest chats, in the 10 newest messages of each, and in the 20 newest message
+  requests. Replies are missed when many other messages arrive between two rounds.
+- **Privacy:** the tool stores the text of story replies in the local database, but not who sent them. `stats` shows only
+  replies that consist of emoji. Viewers and people who liked are only counted. Message texts are never logged.
+- **Feed posts** are read from the 30 newest posts of the account. An older one is reported as
+  `Post not found among the newest posts of the account` and keeps its last numbers.
+
+### Why the numbers are totals per day
+
+Instagram gives only the current total and no time per view or like. The tool therefore stores one row per post and day
+with the totals so far. A later round on the same day replaces the row. The increase of a day is the difference to the
+row before. A day starts at midnight UTC.
+
+`stats` shows the newest row of each post. Rows stay in the database after a post is no longer live.
+
+## Login and session file
+
+The first login sends the user name and password and saves the session to `SESSION_PATH`. Later runs reuse that session,
+so Instagram sees the same device each time. If Instagram rejects the session, the tool logs in again with the password.
+
+- **The session file is a login secret.** Whoever has it can use the account without the password. Never share or commit
+  it. Git ignores `session*.json` in this repository; give a file with another name a place outside of it.
+- Use another file for another `IG_USERNAME`. The tool does not check that a saved session belongs to the user name, so
+  it would post with the old account.
+- Deleting the file makes the next login look like a new device, and Instagram may ask for a confirmation.
+- Only `login` prompts. The other commands stop with a message when Instagram wants a code.
+
+## aiograpi calls
+
+Used with aiograpi 2.1.25. All of them are in `instagram_client.py`.
+
+| Purpose | Call |
+|---|---|
+| Load and save the session | `load_settings`, `dump_settings` |
+| Log in | `login` |
+| Post a photo story | `photo_upload_to_story` |
+| Post a video story | `video_upload_to_story` |
+| Post a photo to the feed | `photo_upload` |
+| Post a Reel | `clip_upload` |
+| Views and likes of a story | `story_viewers`, counting the viewers and their `has_liked` |
+| Views, likes and comments of feed posts | `user_medias_paginated_v1`, one page of 30 posts |
+| Story replies | `direct_threads` and `direct_pending_inbox`, messages of the type `reel_share` |
+
+## Database
+
+SQLite file at `DB_PATH`. The tool rejects a database with another schema instead of changing it.
+
+| Table | Columns | Key |
+|---|---|---|
+| `posts` | `media_id`, `account`, `kind`, `file_path`, `sha256`, `posted_at` | `media_id` |
+| `replies` | `media_id`, `reply_id`, `text` | `media_id`, `reply_id` |
+| `totals` | `media_id`, `day`, `views`, `likes`, `replies` | `media_id`, `day` |
+
+- `media_id` is Instagram's number of the post, without the user ID that some answers append.
+- `kind` is `story` or `post`. `posted_at` is in Unix seconds, `day` is a UTC date such as `2026-12-25`.
+- `views` is empty when Instagram provides none.
+- `replies` holds story replies only. Comments are only counted, in `totals`.
+
+## Troubleshooting
+
+| Message or symptom | Cause and fix |
+|---|---|
+| `A two-factor code is needed` | Run `start.bat login --code <code>` with the current code of your authenticator app or SMS |
+| `Instagram asks for a confirmation` | Run `start.bat login` and enter the code that Instagram sends. If it asks again, confirm the login in the Instagram app first. |
+| `IG_PASSWORD is wrong` | Correct it in `.env`. Put a password with `$` or `#` in single quotes. |
+| `Instagram asks to wait` | Instagram limits or blocks the action for now. Stop `listen` and wait some hours before you try again. |
+| `Instagram asks for a new password` | Change it in the Instagram app, then update `IG_PASSWORD` |
+| `The session file … is damaged` | Delete it and run `start.bat login` |
+| `Instagram sent an unusable …` | Instagram changed an answer. Update aiograpi with `update.bat`. |
+| Other messages such as `ClientUnknownError: …` | Errors of aiograpi or the network. Check the connection and try again. |
+| `Nothing was posted. Fix or remove these files` | Convert, shorten or remove the named files, then run `publish` again |
+| `videos need ffmpeg and ffprobe` | Install ffmpeg, open a new terminal and check that both start |
+| `Stopped at …` | See [Publishing](#publishing): check in Instagram before you run `publish` again |
+| `The database has an unknown schema` | `DB_PATH` points to the database of another tool. Choose a new file. |
+| `not synced yet` in `stats` | Run `sync` while the post is live |
+| Story replies are missing | See [What the numbers mean](#what-the-numbers-mean). With `LOG_LEVEL=DEBUG`, `sync` logs the types of the messages it read, without their text. |
+
+## Not yet confirmed
+
+These points are assumptions in the code. No run with a real account has confirmed them yet:
+
+- The shape of `reel_share`, the part of a message that marks it as a story reply
+- 60 seconds as the longest story video
+- 15 minutes as the longest Reel
+- 100 MB as the largest video file
+- That a story photo that is not 9:16 is center-cropped
+
+## Not supported
+
+- Several images in one post (carousels)
+- Stickers, links and mentions in stories
+- A proxy setting
+- Two-factor codes generated from a stored seed
+- Views of photo posts
+- Splitting long videos
+- Realtime events; `listen` asks every 15 minutes instead
+- Submitting the numbers to statistics-api
+
+## Code
+
+All in `src/instagram_publisher/`: `cli.py` (commands and output), `publisher.py` (posting), `video_tools.py` (ffmpeg),
+`collector.py` (`sync` and `listen`), `instagram_client.py` (aiograpi and error messages), `store.py` (SQLite),
+`models.py` (typed records and validation of replies), `settings.py` (`.env` values), `constants.py` (limits),
+`app_logger.py` (log), `errors.py` (expected failures).
