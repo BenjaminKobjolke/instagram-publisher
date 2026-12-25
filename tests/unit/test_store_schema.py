@@ -22,6 +22,14 @@ from tests.helpers import (
 )
 
 SCHEMA_QUERY = "SELECT type, name, tbl_name FROM sqlite_master ORDER BY type, name"
+# What the version before the reposts did to an old database, with the posts of both accounts linked.
+ACCOUNT_UPGRADE = """
+CREATE TABLE accounts (account_id TEXT NOT NULL PRIMARY KEY, username TEXT UNIQUE);
+ALTER TABLE posts ADD COLUMN account_id TEXT REFERENCES accounts(account_id);
+CREATE INDEX posts_account_id ON posts(account_id);
+INSERT INTO accounts VALUES ('7', 'test_user'), ('9', 'other_user');
+UPDATE posts SET account_id = CASE account WHEN 'old_name' THEN '7' ELSE '9' END;
+"""
 WHATSAPP_DATABASE = """
 CREATE TABLE posts (
     message_id TEXT PRIMARY KEY,
@@ -51,13 +59,22 @@ def columns(path: Path, table: str) -> list[tuple[object, ...]]:
     return query(path, f"PRAGMA table_info({table})")
 
 
-def test_fresh_and_upgraded_databases_have_the_same_schema(tmp_path: Path, legacy_db: Path) -> None:
+@pytest.fixture
+def linked_db(tmp_path: Path) -> Path:
+    """A filled database from before reposts were stored, as that version left it after linking its posts."""
+    path = tmp_path / "linked.sqlite3"
+    run_sql(path, LEGACY_DATABASE + ACCOUNT_UPGRADE)
+    return path
+
+
+def test_fresh_and_upgraded_databases_have_the_same_schema(tmp_path: Path, legacy_db: Path, linked_db: Path) -> None:
     fresh = tmp_path / "fresh.sqlite3"
-    for path in (fresh, legacy_db):
+    for path in (fresh, legacy_db, linked_db):
         open_and_close(path)
-    assert query(fresh, SCHEMA_QUERY) == query(legacy_db, SCHEMA_QUERY)
-    for table in ("accounts", "posts", "replies", "totals"):
-        assert columns(fresh, table) == columns(legacy_db, table) != []
+    for upgraded in (legacy_db, linked_db):
+        assert query(fresh, SCHEMA_QUERY) == query(upgraded, SCHEMA_QUERY)
+        for table in ("accounts", "posts", "replies", "reposts", "totals"):
+            assert columns(fresh, table) == columns(upgraded, table) != []
     assert ("index", "posts_account_id", "posts") in query(fresh, SCHEMA_QUERY)
 
 
@@ -75,6 +92,16 @@ def test_upgrade_keeps_every_row_in_order_without_an_owner(legacy_db: Path) -> N
         Totals(7, 2, 1),
         ("first words", "\U0001f602"),
     )
+
+
+def test_adding_the_reposts_keeps_accounts_and_linked_posts(linked_db: Path) -> None:
+    queries = (*LEGACY_QUERIES, "SELECT * FROM accounts", "SELECT media_id, account_id FROM posts ORDER BY rowid")
+    before = [query(linked_db, sql) for sql in queries]
+    with PostStore(linked_db) as store:
+        assert [post.media_id for post in store.live_posts("7", NOW)] == ["ZZZ", "AAA"]
+    assert [query(linked_db, sql) for sql in queries] == before
+    assert query(linked_db, "SELECT * FROM reposts") == []
+    assert query(linked_db, "PRAGMA foreign_key_check") == []
 
 
 def test_linked_posts_are_live_in_their_old_order(legacy_db: Path) -> None:
@@ -113,6 +140,8 @@ def test_reopening_changes_nothing(tmp_path: Path, script: str) -> None:
         LEGACY_REPLIES + LEGACY_TOTALS,
         LEGACY_DATABASE + "ALTER TABLE posts ADD COLUMN account_id TEXT;",
         LEGACY_DATABASE + "CREATE TABLE accounts (account_id TEXT PRIMARY KEY, username TEXT UNIQUE);",
+        LEGACY_DATABASE + "CREATE TABLE reposts (code TEXT);",
+        LEGACY_DATABASE + ACCOUNT_UPGRADE + "CREATE TABLE reposts (code TEXT);",
         LEGACY_DATABASE.replace("posted_at INTEGER", "posted_at TEXT"),
         LEGACY_DATABASE.replace("media_id TEXT NOT NULL REFERENCES posts(media_id)", "media_id TEXT NOT NULL"),
         "CREATE TABLE notes (text TEXT);",
@@ -124,6 +153,8 @@ def test_reopening_changes_nothing(tmp_path: Path, script: str) -> None:
         "no posts",
         "owner without registry",
         "registry without owner",
+        "reposts without accounts",
+        "other reposts",
         "other type",
         "no foreign keys",
         "unrelated",

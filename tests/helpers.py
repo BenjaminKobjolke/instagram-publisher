@@ -5,7 +5,7 @@ from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 
-from aiograpi.types import Account, DirectMessage, DirectThread
+from aiograpi.types import Account, DirectMessage, DirectThread, Media, UserShort
 
 from instagram_publisher.models import AccountIdentity, Post, PostKind, Totals
 from instagram_publisher.store import PostStore
@@ -122,6 +122,12 @@ def make_account(username: str, account_id: int | str = TEST_USER_ID) -> Account
         is_verified=False,
         is_business=False,
     )
+
+
+def make_media(**fields: object) -> Media:
+    """A post of somebody else, as a lookup finds it."""
+    author = UserShort(pk="55", username="jamesclear")
+    return Media.model_construct(**({"pk": "123", "id": "123_55", "user": author} | fields))
 
 
 def make_thread(*messages: dict[str, object]) -> DirectThread:

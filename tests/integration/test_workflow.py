@@ -9,17 +9,20 @@ import pytest
 
 from instagram_publisher.cli import main
 from instagram_publisher.collector import Collector
-from instagram_publisher.models import SyncResult
+from instagram_publisher.models import SyncResult, format_local_time
 from tests.fake_api import FakeApi
 from tests.helpers import (
     LEGACY_DATABASE,
     LEGACY_QUERIES,
+    NOW,
     OTHER_USER_ID,
     TEST_USER_ID,
     make_files,
     query,
     run_sql,
 )
+
+REEL = "https://www.instagram.com/reel/DhHpkwuNMXD/"
 
 
 def test_publish_twice_as_story_then_as_post_and_show_stats(
@@ -79,7 +82,48 @@ def test_listen_updates_the_stats_until_ctrl_c(
     assert story.endswith("  1.jpg  1 views  1 likes  1 replies  😂")
 
 
-@pytest.mark.parametrize("command", ["login", "publish", "sync"])
+@pytest.mark.usefixtures("clock")
+def test_repost_warns_before_it_shares_the_same_post_twice(
+    api: FakeApi, run: Callable[..., list[str]], capsys: pytest.CaptureFixture[str]
+) -> None:
+    shared_before = f"(already shared on {format_local_time(NOW)})"
+    assert run("repost", REEL, "--dry-run") == ["repost  DhHpkwuNMXD"]
+    assert run("repost", REEL, "--as", "story", "--dry-run") == ["story  DhHpkwuNMXD"]
+    assert (api.logins, api.reads, api.shares) == (0, [], [])
+
+    assert run("repost", REEL) == ["reposted  DhHpkwuNMXD  by jamesclear"]
+    checks = (api.logins, api.loaded_sessions)
+    assert run("repost", REEL, "--dry-run") == [f"repost  DhHpkwuNMXD  {shared_before}"]
+    assert run("repost", REEL, "--dry-run", "--again") == [f"repost  DhHpkwuNMXD  {shared_before}"]
+    assert run("repost", REEL, "--as", "story", "--dry-run") == ["story  DhHpkwuNMXD"]
+    assert (api.logins, api.loaded_sessions) == checks
+
+    assert main(["repost", REEL]) == 1
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert f"DhHpkwuNMXD was already reposted on {format_local_time(NOW)}. Add --again" in output.err
+    assert (api.reads, api.shares) == (["media_info_v1"], [("repost", "123_55")])
+
+    assert run("repost", REEL, "--again") == ["reposted  DhHpkwuNMXD  by jamesclear"]
+    assert run("repost", REEL, "--as", "story") == ["shared to story  DhHpkwuNMXD  by jamesclear"]
+    assert api.shares == [("repost", "123_55"), ("repost", "123_55"), ("story", "123_55")]
+    assert run("stats") == []
+
+
+def test_repost_that_cannot_be_saved_is_reported_as_shared(
+    api: FakeApi, tmp_path: Path, run: Callable[..., list[str]], capsys: pytest.CaptureFixture[str]
+) -> None:
+    run("stats")
+    trigger = "CREATE TRIGGER fail BEFORE INSERT ON reposts BEGIN SELECT RAISE(ABORT, 'broken'); END;"
+    run_sql(tmp_path / "cli.sqlite3", trigger)
+    assert main(["repost", REEL]) == 1
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert "DhHpkwuNMXD was reposted, but the tool could not remember it: broken" in output.err
+    assert api.shares == [("repost", "123_55")]
+
+
+@pytest.mark.parametrize("command", ["login", "publish", "repost", "sync"])
 def test_session_of_another_account_stops_the_command(
     command: str,
     api: FakeApi,
@@ -96,14 +140,14 @@ def test_session_of_another_account_stops_the_command(
     foreign_session = f'{{"user_id":   {OTHER_USER_ID}}}'
     session_path.write_text(foreign_session, encoding="utf-8")
 
-    argv = [command, str(images), "--as", "post"] if command == "publish" else [command]
-    assert main(argv) == 1
+    options = {"publish": [str(images), "--as", "post"], "repost": [REEL]}
+    assert main([command, *options.get(command, [])]) == 1
     output = capsys.readouterr()
     assert output.out == ""
     assert "other_user" in output.err
     # The log is JSON, which doubles the backslashes of the path.
     assert json.dumps(str(session_path))[1:-1] in output.err
-    assert (api.uploads, api.reads, api.logins) == (uploads, [], 1)
+    assert (api.uploads, api.shares, api.reads, api.logins) == (uploads, [], [], 1)
     assert session_path.read_text(encoding="utf-8") == foreign_session
     assert run("stats") == rows
 

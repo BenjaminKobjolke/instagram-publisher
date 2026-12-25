@@ -1,3 +1,4 @@
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -9,7 +10,11 @@ from instagram_publisher.constants import (
     STORY_LIFETIME_SECONDS,
     STORY_MAX_VIDEO_SECONDS,
 )
-from instagram_publisher.models import PostKind, Reply, is_video, parse_media_id, parse_story_reply
+from instagram_publisher.models import PostKind, Reply, format_local_time, is_video, parse_media_id, parse_story_reply
+
+
+def test_local_time_has_no_seconds() -> None:
+    assert format_local_time(int(datetime(2026, 12, 25, 14, 30, 59).timestamp())) == "2026-12-25 14:30"
 
 
 def test_post_kind_lifetimes_are_exhaustive() -> None:

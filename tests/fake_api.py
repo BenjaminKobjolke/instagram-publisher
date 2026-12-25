@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 from aiograpi.types import Account, DirectThread, Media, Viewer
 
-from tests.helpers import OTHER_USER_ID, TEST_USER_ID, make_account, make_thread, story_reply
+from tests.helpers import OTHER_USER_ID, TEST_USER_ID, make_account, make_media, make_thread, story_reply
 
 
 class FakeApi:
@@ -21,6 +21,7 @@ class FakeApi:
         self.logins = 0
         self.reads: list[str] = []
         self.uploads: list[tuple[str, str, str]] = []
+        self.shares: list[tuple[str, str]] = []
         self.loaded_sessions = 0
         self._media_ids = count(1)
 
@@ -52,6 +53,21 @@ class FakeApi:
 
     async def clip_upload(self, path: Path, caption: str, thumbnail: Path) -> SimpleNamespace:
         return self._upload("clip", path, caption)
+
+    def media_pk_from_code(self, code: str) -> str:
+        return {"DhHpkwuNMXD": "123"}[code]
+
+    async def media_info_v1(self, media_pk: str) -> Media:
+        self.reads.append("media_info_v1")
+        return make_media(pk=media_pk, id=f"{media_pk}_55")
+
+    async def media_note_create(self, media_id: str) -> dict[str, str]:
+        self.shares.append(("repost", media_id))
+        return {"id": str(next(self._media_ids)), "media_id": media_id, "status": "ok"}
+
+    async def media_share_to_story(self, media_id: str) -> SimpleNamespace:
+        self.shares.append(("story", media_id))
+        return SimpleNamespace(pk=next(self._media_ids))
 
     async def story_viewers(self, story_pk: str) -> list[Viewer]:
         self.reads.append("story_viewers")

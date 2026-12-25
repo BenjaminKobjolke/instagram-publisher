@@ -40,7 +40,7 @@ def test_help_lists_the_commands(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as error:
         main(["--help"])
     assert error.value.code == 0
-    assert "{stats,login,link-history,publish,sync,listen,submit}" in capsys.readouterr().out
+    assert "{stats,login,link-history,publish,repost,sync,listen,submit}" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("argv", [[], ["nope"]])
@@ -193,6 +193,29 @@ def test_failed_publish_returns_one_and_keeps_the_earlier_lines(
     captured = capsys.readouterr()
     assert captured.out == "posted  1.jpg\n"
     assert "Stopped at 2.jpg: no answer" in captured.err
+
+
+@pytest.mark.parametrize(
+    ("path", "failure", "message"),
+    [
+        ("jamesclear", {}, "Not a link to an Instagram post or Reel"),
+        ("reel/CODE", {"login.side_effect": InstagramError("IG_PASSWORD is wrong")}, "IG_PASSWORD is wrong"),
+        ("reel/CODE", {"repost.side_effect": InstagramError("MediaNotFound")}, "MediaNotFound"),
+    ],
+)
+def test_failed_repost_returns_one(
+    path: str,
+    failure: dict[str, object],
+    message: str,
+    client: MagicMock,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    client.configure_mock(**failure)
+    assert main(["repost", f"https://www.instagram.com/{path}/"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert message in captured.err
+    assert client.login.called == (path != "jamesclear")
 
 
 @pytest.fixture

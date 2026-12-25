@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from instagram_publisher.constants import POST_TRACK_SECONDS, STORY_LIFETIME_SECONDS
-from instagram_publisher.models import PostKind, Reply, RunDay, Totals
+from instagram_publisher.models import AccountIdentity, PostKind, Reply, Repost, RepostKind, RunDay, Totals
 from instagram_publisher.store import PostStore
 from tests.helpers import NOW, OTHER_ACCOUNT, TEST_ACCOUNT, make_post, open_store
 
@@ -196,6 +196,24 @@ def test_daily_counts_forget_a_peak_replaced_on_the_same_day(store: PostStore) -
         RunDay("2026-01-01", 40, 0, 0),
         RunDay("2026-01-02", 60, 0, 0),
     ]
+
+
+def test_reposts_are_found_by_account_kind_and_code(store: PostStore) -> None:
+    store.save_repost(Repost(TEST_ACCOUNT.account_id, RepostKind.REPOST, "CODE", NOW))
+
+    def find(account: AccountIdentity, kind: RepostKind, code: str) -> int | None:
+        return store.last_reposted_at(account.account_id, kind, code)
+
+    assert find(TEST_ACCOUNT, RepostKind.REPOST, "CODE") == NOW
+    assert find(OTHER_ACCOUNT, RepostKind.REPOST, "CODE") is None
+    assert find(TEST_ACCOUNT, RepostKind.STORY, "CODE") is None
+    assert find(TEST_ACCOUNT, RepostKind.REPOST, "code") is None
+
+
+def test_repeated_repost_updates_the_time(store: PostStore) -> None:
+    for reposted_at in (NOW, NOW + 5):
+        store.save_repost(Repost(TEST_ACCOUNT.account_id, RepostKind.STORY, "CODE", reposted_at))
+    assert store.last_reposted_at(TEST_ACCOUNT.account_id, RepostKind.STORY, "CODE") == NOW + 5
 
 
 def test_missing_folder_is_created(tmp_path: Path) -> None:

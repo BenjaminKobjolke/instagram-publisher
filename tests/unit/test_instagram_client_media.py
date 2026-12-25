@@ -5,15 +5,15 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
-from aiograpi.exceptions import LoginRequired, PhotoNotUpload, RateLimitError
-from aiograpi.types import Media, Viewer
+from aiograpi.exceptions import LoginRequired, MediaNotFound, PhotoNotUpload, RateLimitError
+from aiograpi.types import Media, Story, UserShort, Viewer
 
 from instagram_publisher.app_logger import AppLogger
 from instagram_publisher.errors import InstagramError
 from instagram_publisher.instagram_client import InstagramClient
-from instagram_publisher.models import PostKind, Reply, StoryCounts, Totals, Upload
+from instagram_publisher.models import PostKind, Reply, RepostKind, StoryCounts, Totals, Upload
 from instagram_publisher.settings import Settings
-from tests.helpers import OTHER_USER_ID, make_account, make_thread, story_reply
+from tests.helpers import OTHER_USER_ID, make_account, make_media, make_thread, story_reply
 
 IMAGE = Path("a.jpg")
 VIDEO = Path("a.mp4")
@@ -63,6 +63,96 @@ def test_post_hides_the_output_of_the_upload(
     client.post(Upload(VIDEO, PostKind.POST, "", THUMBNAIL))
     print("visible")
     assert capsys.readouterr().out == "visible\n"
+
+
+@pytest.fixture
+def shares(api: MagicMock) -> list[MagicMock]:
+    """Both ways to share, each with a usable answer, for a post that can be found."""
+    api.media_pk_from_code.return_value = "123"
+    api.media_info_v1.return_value = make_media()
+    api.media_note_create.return_value = {"id": "9", "media_id": "123", "status": "ok"}
+    api.media_share_to_story.return_value = Story.model_construct(pk="9")
+    return [api.media_note_create, api.media_share_to_story]
+
+
+SHARE_METHODS = [(RepostKind.REPOST, "media_note_create"), (RepostKind.STORY, "media_share_to_story")]
+
+
+@pytest.mark.usefixtures("shares")
+@pytest.mark.parametrize(("kind", "method"), SHARE_METHODS)
+def test_repost_shares_the_post_once_and_returns_the_author(
+    kind: RepostKind, method: str, client: InstagramClient, api: MagicMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    info = MagicMock(spec=AppLogger.info)
+    monkeypatch.setattr(AppLogger, "info", info)
+    assert client.repost("CODE", kind) == "jamesclear"
+    assert [call[0] for call in api.method_calls] == ["media_pk_from_code", "media_info_v1", method]
+    api.media_pk_from_code.assert_called_once_with("CODE")
+    api.media_info_v1.assert_awaited_once_with("123")
+    getattr(api, method).assert_awaited_once_with("123_55")
+    info.assert_called_once_with("Shared on Instagram", code="CODE", kind=kind.value, share_id="9")
+
+
+@pytest.mark.parametrize(
+    ("lookup", "message"),
+    [
+        ({"side_effect": MediaNotFound("gone")}, "MediaNotFound"),
+        ({"side_effect": IndexError("pop from empty list")}, "no usable details"),
+        ({"side_effect": KeyError("items")}, "no usable details"),
+        ({"side_effect": TypeError("private words")}, "no usable details"),
+        ({"side_effect": AttributeError("private words")}, "no usable details"),
+        ({"return_value": make_media(user=UserShort(pk="55"))}, "no usable details"),
+        ({"return_value": make_media(id="123")}, "no usable details"),
+        ({"return_value": make_media(id="124_55")}, "no usable details"),
+    ],
+    ids=["missing", "empty", "no-items", "wrong-type", "no-user", "no-name", "no-owner", "other-post"],
+)
+def test_repost_without_usable_details_shares_nothing(
+    lookup: dict[str, object], message: str, client: InstagramClient, api: MagicMock, shares: list[MagicMock]
+) -> None:
+    api.media_info_v1.configure_mock(**lookup)
+    with pytest.raises(InstagramError, match=message) as error:
+        client.repost("CODE", RepostKind.REPOST)
+    assert "may be online" not in str(error.value)
+    assert "private" not in str(error.value)
+    for share in shares:
+        share.assert_not_called()
+
+
+@pytest.mark.usefixtures("shares")
+@pytest.mark.parametrize(("kind", "method"), SHARE_METHODS)
+@pytest.mark.parametrize(
+    "result",
+    [
+        {"side_effect": RateLimitError("x")},
+        {"side_effect": KeyError("media")},
+        {"return_value": None},
+        {"return_value": {"status": "ok"}},
+        {"return_value": {"id": None}},
+        {"return_value": Story.model_construct(pk="")},
+    ],
+    ids=["refused", "malformed", "nothing", "no-id", "empty-id", "empty-pk"],
+)
+def test_unclear_repost_advises_to_check_instagram(
+    kind: RepostKind, method: str, result: dict[str, object], client: InstagramClient, api: MagicMock
+) -> None:
+    getattr(api, method).configure_mock(**result)
+    with pytest.raises(InstagramError, match="may be online anyway, so check Instagram before you run repost again"):
+        client.repost("CODE", kind)
+    getattr(api, method).assert_awaited_once()
+
+
+@pytest.mark.usefixtures("shares")
+def test_repost_hides_the_output_of_the_upload(
+    client: InstagramClient, api: MagicMock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    async def share(media_id: str) -> Story:
+        print("Uploading")
+        return Story.model_construct(pk="9")
+
+    api.media_share_to_story.side_effect = share
+    client.repost("CODE", RepostKind.STORY)
+    assert capsys.readouterr().out == ""
 
 
 def test_story_counts_counts_viewers_and_likes(client: InstagramClient, api: MagicMock) -> None:

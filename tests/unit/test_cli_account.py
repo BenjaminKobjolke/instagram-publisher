@@ -39,7 +39,7 @@ def submit_run() -> Iterator[MagicMock]:
         yield sent
 
 
-@pytest.mark.parametrize("command", ["publish", "publish --dry-run", "sync", "submit"])
+@pytest.mark.parametrize("command", ["publish", "publish --dry-run", "repost", "sync", "submit"])
 def test_unlinked_posts_stop_the_command(
     command: str,
     images: Path,
@@ -51,13 +51,15 @@ def test_unlinked_posts_stop_the_command(
     run_sql(db_path, LEGACY_DATABASE)
     make_files(images, "1.jpg")
     name, *options = command.split()
-    assert main([name, str(images), *options] if name == "publish" else [name]) == 1
+    targets = {"publish": [str(images)], "repost": ["https://www.instagram.com/reel/CODE/"]}
+    assert main([name, *targets.get(name, []), *options]) == 1
     captured = capsys.readouterr()
     assert captured.out == ""
     assert "'old_name', 'Other_User'" in captured.err
     assert "start.bat link-history --from" in captured.err
     client.login.assert_not_called()
     client.post.assert_not_called()
+    client.repost.assert_not_called()
     submit_run.assert_not_called()
 
 
