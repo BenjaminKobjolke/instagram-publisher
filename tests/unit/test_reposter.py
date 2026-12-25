@@ -1,5 +1,6 @@
 import sqlite3
 from dataclasses import replace
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -10,7 +11,7 @@ from instagram_publisher.models import AccountIdentity, Repost, RepostKind, form
 from instagram_publisher.reposter import Reposter, post_code
 from instagram_publisher.settings import Settings
 from instagram_publisher.store import PostStore
-from tests.helpers import NOW, OTHER_ACCOUNT, TEST_ACCOUNT
+from tests.helpers import NOW, OTHER_ACCOUNT, TEST_ACCOUNT, make_files
 
 CODE = "DhHpkwuNMXD"
 EARLIER = NOW - 2 * STORY_LIFETIME_SECONDS
@@ -64,13 +65,52 @@ def test_post_code_reads_the_links_of_posts(url: str) -> None:
 def test_post_code_rejects_other_links(url: str) -> None:
     with pytest.raises(PublishError) as error:
         post_code(url)
-    assert str(error.value) == f"Not a link to an Instagram post or Reel: {url}"
+    assert str(error.value) == f"Not a link to an Instagram post or Reel, and not a file: {url}"
 
 
 @pytest.mark.parametrize("path", ["share/reel/BAxyz123", "share/p/BAxyz123/", "share/BAxyz123/"])
 def test_post_code_explains_share_links(path: str) -> None:
     with pytest.raises(PublishError, match="Share links are not supported. Open the link in a browser"):
         post_code(f"https://www.instagram.com/{path}")
+
+
+@pytest.mark.parametrize(
+    ("name", "code"),
+    [
+        (f"Video by jamesclearatomichabits-[{CODE}].mp4", CODE),
+        (f"Video by jamesclearatomichabits [{CODE}].mp4", CODE),
+        ("Part [abcdefghijk] of 2 [B-fKL9q_eab].jpg", "B-fKL9q_eab"),
+    ],
+)
+def test_post_code_reads_the_names_of_downloaded_files(name: str, code: str, images: Path) -> None:
+    make_files(images, name)
+    assert post_code(str(images / name)) == code
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "beach.mp4",
+        f"{CODE}.mp4",
+        "clip [1080p].mp4",
+        "story [3141592653589793238].mp4",
+        f"clip [{CODE}] cut.mp4",
+        "clip [DhHpkwuNMX!].mp4",
+    ],
+)
+def test_post_code_rejects_files_without_the_id_of_a_post(name: str, images: Path) -> None:
+    make_files(images, name)
+    with pytest.raises(PublishError) as error:
+        post_code(str(images / name))
+    assert str(error.value) == f"The file name does not end with the ID of an Instagram post in brackets: {name}"
+
+
+def test_post_code_needs_an_existing_file(images: Path) -> None:
+    folder = images / f"clip [{CODE}]"
+    folder.mkdir()
+    for path in (folder, images / f"missing [{CODE}].mp4"):
+        with pytest.raises(PublishError, match="and not a file"):
+            post_code(str(path))
 
 
 def test_preview_works_offline_and_without_any_post(reposter: Reposter, client: MagicMock, store: PostStore) -> None:

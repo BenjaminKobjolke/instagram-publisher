@@ -110,6 +110,19 @@ def test_repost_warns_before_it_shares_the_same_post_twice(
     assert run("stats") == []
 
 
+def test_repost_of_a_downloaded_file_shares_the_original_post(
+    api: FakeApi, images: Path, run: Callable[..., list[str]], capsys: pytest.CaptureFixture[str]
+) -> None:
+    name = "Video by jamesclear-[DhHpkwuNMXD].mp4"
+    make_files(images, name)
+    assert run("repost", str(images / name), "--dry-run") == ["repost  DhHpkwuNMXD"]
+    assert run("repost", str(images / name)) == ["reposted  DhHpkwuNMXD  by jamesclear"]
+    assert (api.shares, api.uploads) == ([("repost", "123_55")], [])
+    # The link leads to the same post.
+    assert main(["repost", REEL]) == 1
+    assert "DhHpkwuNMXD was already reposted" in capsys.readouterr().err
+
+
 def test_repost_that_cannot_be_saved_is_reported_as_shared(
     api: FakeApi, tmp_path: Path, run: Callable[..., list[str]], capsys: pytest.CaptureFixture[str]
 ) -> None:
