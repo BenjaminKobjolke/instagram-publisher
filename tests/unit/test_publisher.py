@@ -1,0 +1,172 @@
+import hashlib
+import threading
+import time
+from contextlib import nullcontext
+from pathlib import Path
+from unittest.mock import MagicMock, call
+
+import pytest
+
+from instagram_publisher.app_logger import AppLogger
+from instagram_publisher.errors import InstagramError, PublishError
+from instagram_publisher.models import PostKind, Upload
+from instagram_publisher.publisher import Publisher, _report_progress
+from instagram_publisher.settings import Settings
+from instagram_publisher.store import PostStore
+from instagram_publisher.video_tools import make_thumbnail
+from tests.helpers import make_files
+
+
+@pytest.fixture
+def thumbnail(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
+    """Replace the thumbnail by a copy of the video, so that a test can tell which file it came from."""
+    mock = MagicMock(spec=make_thumbnail, side_effect=lambda source, target: target.write_bytes(source.read_bytes()))
+    monkeypatch.setattr("instagram_publisher.publisher.make_thumbnail", mock)
+    return mock
+
+
+@pytest.fixture
+def info(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
+    mock = MagicMock(spec=AppLogger.info)
+    monkeypatch.setattr(AppLogger, "info", mock)
+    return mock
+
+
+def test_publish_records_in_order_and_rerun_skips(
+    publisher: Publisher, client: MagicMock, store: PostStore, settings: Settings, images: Path
+) -> None:
+    make_files(images, "2.jpg", "1.jpg")
+    before = int(time.time())
+    posts = list(publisher.publish(publisher.select(images, PostKind.STORY)))
+    assert [entry.post for entry in store.stats()] == posts
+    assert [post.media_id for post in posts] == ["ID-story-1.jpg", "ID-story-2.jpg"]
+    assert all(post.account == settings.username and before <= post.posted_at <= time.time() for post in posts)
+    assert client.mock_calls[0] == call.login()
+
+    assert list(publisher.publish(publisher.select(images, PostKind.STORY))) == []
+    assert client.post.call_count == 2
+
+
+def test_same_file_is_posted_once_per_kind(
+    publisher: Publisher, client: MagicMock, store: PostStore, images: Path
+) -> None:
+    make_files(images, "1.jpg")
+    for kind in (PostKind.STORY, PostKind.POST, PostKind.STORY, PostKind.POST):
+        list(publisher.publish(publisher.select(images, kind, "hello")))
+    path = images / "1.jpg"
+    assert client.post.mock_calls == [
+        call(Upload(path, PostKind.STORY, "", None)),
+        call(Upload(path, PostKind.POST, "hello", None)),
+    ]
+    assert [entry.post.kind for entry in store.stats()] == [PostKind.STORY, PostKind.POST]
+
+
+def test_videos_are_posted_with_a_thumbnail_and_oversized_ones_as_a_shrunk_copy(
+    publisher: Publisher, client: MagicMock, images: Path, shrink: MagicMock, thumbnail: MagicMock, info: MagicMock
+) -> None:
+    (images / "1.jpg").write_bytes(b"image")
+    (images / "2.MP4").write_bytes(b"original")
+    (images / "3.mp4").write_bytes(b"original")
+    (images / "4.mp4").write_bytes(b"small")
+    sent: list[tuple[str, bytes, bytes | None]] = []
+    temporary: list[Path] = []
+
+    def post(upload: Upload) -> str:
+        frame = upload.thumbnail.read_bytes() if upload.thumbnail else None
+        sent.append((upload.path.name, upload.path.read_bytes(), frame))
+        temporary.extend(path for path in (upload.path, upload.thumbnail) if path and path.parent != images)
+        return f"ID-{upload.path.name}"
+
+    client.post.side_effect = post
+    posts = list(publisher.publish(publisher.select(images, PostKind.STORY)))
+
+    assert sent == [("1.jpg", b"image", None), ("2.MP4", b"tiny", b"tiny"), ("4.mp4", b"small", b"small")]
+    assert len(temporary) == 3
+    assert not any(path.exists() for path in temporary)
+    assert (images / "2.MP4").read_bytes() == b"original"
+    assert posts[1].file_path == str((images / "2.MP4").resolve())
+    assert posts[1].sha256 == hashlib.sha256(b"original").hexdigest()
+    shrink.assert_called_once()
+    assert info.mock_calls == [
+        call("Shrinking video", file="2.MP4"),
+        call("Video shrunk", file="2.MP4", size_mb=0.0),
+        call("Sending to Instagram", file="1.jpg"),
+        call("Sending to Instagram", file="2.MP4"),
+        call("Sending to Instagram", file="4.mp4"),
+    ]
+
+
+@pytest.mark.parametrize("failing_step", ["shrink", "thumbnail"])
+def test_failed_preparation_posts_nothing(
+    publisher: Publisher,
+    client: MagicMock,
+    store: PostStore,
+    images: Path,
+    shrink: MagicMock,
+    thumbnail: MagicMock,
+    failing_step: str,
+) -> None:
+    make_files(images, "1.jpg")
+    (images / "2.mp4").write_bytes(b"original 2")
+    (images / "3.mp4").write_bytes(b"original 3")
+    targets: list[Path] = []
+
+    def fail_second(source: Path, target: Path) -> None:
+        if targets:
+            raise PublishError("ffmpeg failed")
+        target.write_bytes(b"tiny")
+        targets.append(target)
+
+    {"shrink": shrink, "thumbnail": thumbnail}[failing_step].side_effect = fail_second
+    with pytest.raises(PublishError, match="ffmpeg failed"):
+        list(publisher.publish(publisher.select(images, PostKind.STORY)))
+    client.post.assert_not_called()
+    assert store.stats() == []
+    assert not targets[0].exists()
+
+
+def test_failed_login_posts_nothing(
+    publisher: Publisher, client: MagicMock, images: Path, shrink: MagicMock, thumbnail: MagicMock
+) -> None:
+    (images / "1.mp4").write_bytes(b"original")
+    client.login.side_effect = InstagramError("wrong password")
+    with pytest.raises(InstagramError, match="wrong password"):
+        list(publisher.publish(publisher.select(images, PostKind.STORY)))
+    client.post.assert_not_called()
+    shrink.assert_not_called()
+
+
+def test_failure_stops_without_retry_and_keeps_earlier_posts(
+    publisher: Publisher, client: MagicMock, store: PostStore, images: Path
+) -> None:
+    make_files(images, "1.jpg", "2.jpg", "3.jpg")
+    client.post.side_effect = ["ID1", InstagramError("timeout"), "ID3"]
+    with pytest.raises(PublishError) as error:
+        list(publisher.publish(publisher.select(images, PostKind.STORY)))
+    assert str(error.value) == (
+        "Stopped at 2.jpg: timeout. The file may be online anyway, so check Instagram before you run publish again."
+    )
+    assert client.post.call_count == 2
+    assert [entry.post.media_id for entry in store.stats()] == ["ID1"]
+    assert [item.already_posted for item in publisher.select(images, PostKind.STORY)] == [True, False, False]
+
+
+@pytest.mark.parametrize("failure", [None, PublishError("x"), KeyboardInterrupt()])
+def test_progress_is_logged_until_the_operation_ends(
+    failure: BaseException | None, info: MagicMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("instagram_publisher.publisher.PROGRESS_SECONDS", 0.01)
+    updated_twice = threading.Event()
+    info.side_effect = lambda *_, **__: updated_twice.set() if info.call_count >= 3 else None
+    threads = threading.active_count()
+
+    with pytest.raises(type(failure)) if failure else nullcontext():
+        with _report_progress("Working", file="1.mp4"):
+            assert updated_twice.wait(timeout=5)
+            if failure:
+                raise failure
+    assert threading.active_count() == threads
+    assert info.mock_calls[:2] == [
+        call("Working", file="1.mp4"),
+        call("Working, still running", file="1.mp4", seconds=0),
+    ]

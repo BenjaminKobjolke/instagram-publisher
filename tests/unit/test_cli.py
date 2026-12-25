@@ -12,7 +12,7 @@ from instagram_publisher.errors import InstagramError
 from instagram_publisher.instagram_client import InstagramClient
 from instagram_publisher.models import PostKind, Reply, Totals
 from instagram_publisher.store import PostStore
-from tests.helpers import make_post
+from tests.helpers import make_files, make_post
 
 
 @pytest.fixture(autouse=True)
@@ -36,10 +36,10 @@ def test_help_lists_the_commands(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as error:
         main(["--help"])
     assert error.value.code == 0
-    assert "{stats,login}" in capsys.readouterr().out
+    assert "{stats,login,publish}" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("argv", [[], ["nope"], ["publish"], ["sync"], ["listen"], ["submit"]])
+@pytest.mark.parametrize("argv", [[], ["nope"], ["sync"], ["listen"], ["submit"]])
 def test_other_commands_are_not_available(argv: list[str]) -> None:
     with pytest.raises(SystemExit) as error:
         main(argv)
@@ -157,3 +157,83 @@ def test_login_without_a_terminal_returns_one(client: MagicMock, capsys: pytest.
     with patch("builtins.input", side_effect=EOFError):
         assert main(["login"]) == 1
     assert "No code was entered" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        ([], "required: path"),
+        (["x.jpg", "--as", "reel"], "invalid choice: 'reel'"),
+        (["x.jpg", "--caption", "Hello"], "--caption needs --as post"),
+        (["x.jpg", "--as", "story", "--caption", ""], "--caption needs --as post"),
+    ],
+)
+def test_publish_rejects_invalid_arguments(
+    arguments: list[str], message: str, client: MagicMock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as error:
+        main(["publish", *arguments])
+    assert error.value.code == 2
+    assert message in capsys.readouterr().err
+    client.login.assert_not_called()
+
+
+def test_dry_run_lists_the_files_without_login(
+    images: Path, shrink: MagicMock, client: MagicMock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (images / "1.jpg").write_bytes(b"image")
+    for name in ("2.mp4", "3.mp4"):
+        (images / name).write_bytes(b"too large")
+    assert main(["publish", str(images), "--dry-run"]) == 0
+    assert capsys.readouterr().out.splitlines() == ["post  1.jpg", "post  2.mp4  (will be shrunk)", "skip  3.mp4"]
+    shrink.assert_not_called()
+    client.login.assert_not_called()
+    client.post.assert_not_called()
+
+
+def test_dry_run_shows_the_start_of_each_caption_on_one_line(
+    images: Path, client: MagicMock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    make_files(images, "1.jpg", "2.jpg")
+    (images / "1.txt").write_text("First line\nsecond line " + "x" * 40, encoding="utf-8")
+    assert main(["publish", str(images), "--as", "post", "--caption", "Hello 😂", "--dry-run"]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "post  1.jpg  First line second line xxxxxxxxxxxxxxxxx",
+        "post  2.jpg  Hello 😂",
+    ]
+    client.login.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("options", "kind", "caption"),
+    [([], PostKind.STORY, ""), (["--as", "post", "--caption", "Hello"], PostKind.POST, "Hello")],
+)
+def test_publish_prints_each_post(
+    options: list[str],
+    kind: PostKind,
+    caption: str,
+    images: Path,
+    client: MagicMock,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    make_files(images, "1.jpg", "2.jpg")
+    client.post.side_effect = ["11", "12"]
+    assert main(["publish", str(images), *options]) == 0
+    assert capsys.readouterr().out.splitlines() == ["posted  1.jpg", "posted  2.jpg"]
+    client.login.assert_called_once_with()
+    uploads = [call.args[0] for call in client.post.call_args_list]
+    assert [(upload.path.name, upload.kind, upload.caption) for upload in uploads] == [
+        ("1.jpg", kind, caption),
+        ("2.jpg", kind, caption),
+    ]
+
+
+def test_failed_publish_returns_one_and_keeps_the_earlier_lines(
+    images: Path, client: MagicMock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    make_files(images, "1.jpg", "2.jpg")
+    client.post.side_effect = ["11", InstagramError("no answer")]
+    assert main(["publish", str(images)]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == "posted  1.jpg\n"
+    assert "Stopped at 2.jpg: no answer" in captured.err

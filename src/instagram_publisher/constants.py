@@ -1,11 +1,27 @@
 """Fixed values shared by the local Instagram tools."""
 
-# Video encoding constraints retained for the later publishing ticket.
-MAX_FILE_BYTES = (50 * 1024 * 1024 - 4096) // 4 * 3
-MAX_VIDEO_SHORT_SIDE_PX = 720
+MEDIA_MIMETYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".mp4": "video/mp4"}
+VIDEO_KIND = "video"
+CAPTION_SUFFIX = ".txt"
+# Windows creates these by itself.
+IGNORED_FILES = {"thumbs.db", "desktop.ini"}
+
+# Assumed: no real upload has confirmed the size and the two durations yet.
+# Larger videos are shrunk; larger images are rejected.
+MAX_FILE_BYTES = 100 * 1024 * 1024
+STORY_MAX_VIDEO_SECONDS = 60
+POST_MAX_VIDEO_SECONDS = 15 * 60
+
+# Instagram shows at most 1080 pixels.
+MAX_VIDEO_SHORT_SIDE_PX = 1080
 AUDIO_BITRATE_BPS = 128_000
 MIN_VIDEO_BITRATE_BPS = 300_000
+# The rest is kept for the container and for inaccurate bitrates.
 VIDEO_SIZE_FACTOR = 0.9
+
+# Instagram's caption limit.
+MAX_CAPTION_CHARS = 2200
+PROGRESS_SECONDS = 10
 
 STORY_LIFETIME_SECONDS = 24 * 60 * 60
 POST_TRACK_SECONDS = 30 * 24 * 60 * 60

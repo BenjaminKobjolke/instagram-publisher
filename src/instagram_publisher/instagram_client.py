@@ -1,9 +1,11 @@
 """Access to Instagram; the only module that knows aiograpi and asyncio."""
 
 import asyncio
+import io
 from collections.abc import Awaitable, Callable, Coroutine
+from contextlib import redirect_stdout
 from types import TracebackType
-from typing import Any, TypeVar
+from typing import Any, TypeVar, assert_never
 
 from aiograpi import Client
 from aiograpi.exceptions import (
@@ -24,6 +26,7 @@ from pydantic import ValidationError
 from instagram_publisher.app_logger import AppLogger
 from instagram_publisher.constants import ENV_IG_PASSWORD, REQUEST_DELAY_RANGE
 from instagram_publisher.errors import InstagramError
+from instagram_publisher.models import PostKind, Upload, is_video
 from instagram_publisher.settings import Settings
 
 Answer = TypeVar("Answer")
@@ -104,6 +107,24 @@ class InstagramClient:
             self._logged_in = True
         return str(self._api.username)
 
+    def post(self, upload: Upload) -> str:
+        """Upload one file and return its media id."""
+        operation: Coroutine[Any, Any, Any]
+        match upload.kind:
+            case PostKind.STORY if is_video(upload.path):
+                operation = self._api.video_upload_to_story(upload.path, upload.caption, upload.thumbnail)
+            case PostKind.STORY:
+                operation = self._api.photo_upload_to_story(upload.path, upload.caption)
+            case PostKind.POST if is_video(upload.path):
+                operation = self._api.clip_upload(upload.path, upload.caption, upload.thumbnail)
+            case PostKind.POST:
+                operation = self._api.photo_upload(upload.path, upload.caption)
+            case unexpected:
+                assert_never(unexpected)
+        # aiograpi prints its video analysis, which would mix with the results of the command.
+        with redirect_stdout(io.StringIO()):
+            return str(self._run(operation).pk)
+
     def _load_session(self) -> None:
         path = self._settings.session_path
         # Fail before the login: one that cannot be saved looks like a new device next time.
@@ -120,7 +141,8 @@ class InstagramClient:
         """Run one aiograpi coroutine; the only place that catches aiograpi's exceptions."""
         try:
             return self._runner.run(operation)
-        except (ClientError, HTTPError, ValidationError, OSError) as error:
+        # RuntimeError: aiograpi raises it for a video it cannot read.
+        except (ClientError, HTTPError, ValidationError, OSError, RuntimeError) as error:
             if isinstance(error, LoginRequired):
                 self._logged_in = False
             # "from None": a traceback of the cause would show response bodies.

@@ -1,4 +1,4 @@
-"""Command line for the Instagram login and the recorded statistics."""
+"""Command line for the Instagram login, publishing and the recorded statistics."""
 
 import argparse
 import io
@@ -6,20 +6,23 @@ import os
 import sqlite3
 import sys
 import unicodedata
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from datetime import datetime
 from pathlib import Path
 
 from instagram_publisher.app_logger import AppLogger
 from instagram_publisher.errors import AppError
 from instagram_publisher.instagram_client import InstagramClient
-from instagram_publisher.models import PostKind
+from instagram_publisher.models import PostKind, SelectedFile
+from instagram_publisher.publisher import Publisher
 from instagram_publisher.settings import DEFAULT_LOG_LEVEL, Settings
 from instagram_publisher.store import PostStore
 
 EXIT_OK = 0
 EXIT_FAILED = 1
 EXIT_INTERRUPTED = 130
+
+CAPTION_PREVIEW_CHARS = 40
 
 # Categories used for emoji, skin tones, joiners, variants, and spaces.
 _EMOJI_CATEGORIES = {"So", "Sk", "Cf", "Mn", "Zs"}
@@ -28,7 +31,7 @@ _EMOJI_CATEGORIES = {"So", "Sk", "Cf", "Mn", "Zs"}
 def create_argument_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="instagram-publisher",
-        description="Log in to Instagram and show locally recorded story and post statistics.",
+        description="Log in to Instagram, publish images and videos, and show the recorded statistics.",
     )
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("stats", help="print the latest recorded totals for each post")
@@ -39,7 +42,28 @@ def create_argument_parser() -> argparse.ArgumentParser:
         "This is the only command that prompts: it asks for a code when Instagram sends one.",
     )
     login.add_argument("--code", default="", help="two-factor authentication code")
+    publish = commands.add_parser("publish", help="post one image or video, or all of a folder in filename order")
+    publish.add_argument("path", type=Path, help="file or folder")
+    publish.add_argument(
+        "--as",
+        dest="kind",
+        choices=[kind.value for kind in PostKind],
+        default=PostKind.STORY.value,
+        help="post as stories (default) or to the feed, where videos become Reels",
+    )
+    publish.add_argument(
+        "--caption", help="text for --as post; a text file with the same name next to a file replaces it"
+    )
+    publish.add_argument("--dry-run", action="store_true", help="list the files without contacting Instagram")
     return parser
+
+
+def _parse_arguments(argv: Sequence[str] | None) -> argparse.Namespace:
+    parser = create_argument_parser()
+    args = parser.parse_args(argv)
+    if args.command == "publish" and args.kind == PostKind.STORY and args.caption is not None:
+        parser.error("--caption needs --as post, stories have no caption")
+    return args
 
 
 def _is_emoji_only(text: str) -> bool:
@@ -78,6 +102,29 @@ def _login(client: InstagramClient, code: str) -> int:
     return EXIT_OK
 
 
+def _print_selection(selection: Iterable[SelectedFile], dry_run: bool) -> None:
+    for file in selection:
+        if file.already_posted:
+            print(f"skip  {file.path.name}")
+        elif dry_run:
+            line = f"post  {file.path.name}"
+            if file.needs_shrinking:
+                line += "  (will be shrunk)"
+            if file.caption:
+                # Captions may have several lines; each file gets one.
+                line += f"  {' '.join(file.caption.split())[:CAPTION_PREVIEW_CHARS]}"
+            print(line)
+
+
+def _publish(publisher: Publisher, args: argparse.Namespace) -> int:
+    selection = publisher.select(args.path, PostKind(args.kind), args.caption or "")
+    _print_selection(selection, args.dry_run)
+    if not args.dry_run:
+        for post in publisher.publish(selection):
+            print(f"posted  {Path(post.file_path).name}", flush=True)
+    return EXIT_OK
+
+
 def _run(args: argparse.Namespace, settings: Settings) -> int:
     if args.command == "login":
         with InstagramClient(settings) as client:
@@ -85,11 +132,14 @@ def _run(args: argparse.Namespace, settings: Settings) -> int:
     with PostStore(settings.db_path) as store:
         if args.command == "stats":
             return _stats(store)
+        if args.command == "publish":
+            with InstagramClient(settings) as client:
+                return _publish(Publisher(client, store, settings), args)
         raise AppError(f"Unsupported command: {args.command}")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = create_argument_parser().parse_args(argv)
+    args = _parse_arguments(argv)
     for stream in (sys.stdout, sys.stderr):
         if isinstance(stream, io.TextIOWrapper):
             stream.reconfigure(encoding="utf-8")

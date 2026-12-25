@@ -1,13 +1,13 @@
 # Instagram Publisher
 
-A command line tool that logs in to Instagram and shows locally recorded story and post
-statistics. This intermediate version provides the `login` and `stats` commands; publication and
-collection arrive in later tickets.
+A command line tool that logs in to Instagram, publishes images and videos as stories or feed posts,
+and shows locally recorded statistics. This intermediate version provides the `login`, `publish` and
+`stats` commands; collection arrives in later tickets.
 
 ## Setup
 
-Install Python 3.11 or 3.12 and [uv](https://docs.astral.sh/uv/), then run `install.bat`. Copy
-`.env.example` to `.env` and set:
+Install Python 3.11 or 3.12 and [uv](https://docs.astral.sh/uv/), then run `install.bat`. Videos
+also need `ffmpeg` and `ffprobe` on the `PATH`. Copy `.env.example` to `.env` and set:
 
 - `DB_PATH` to a new local SQLite database path. The old WhatsApp database schema is not migrated;
   use a fresh path.
@@ -25,6 +25,17 @@ Run `start.bat login` to log in to Instagram, or `start.bat login --code <code>`
 authentication. It prints `logged in as <user name>` and saves the session, so that Instagram sees
 the same device next time. When Instagram sends a confirmation code by SMS or email, the command
 asks for it; no other command ever prompts.
+
+Run `start.bat publish <path>` to post one image or video, or all files of a folder in filename
+order, as stories. Add `--dry-run` first to see what would be posted without contacting Instagram.
+
+- `--as post` posts to the feed instead; videos become Reels.
+- `--caption <text>` sets the caption of feed posts. A UTF-8 text file with the same name next to a
+  file, such as `beach.txt` for `beach.jpg`, replaces it.
+- Files that were already posted the same way are skipped. Videos above 100 MB are shrunk first.
+- One unusable file rejects the whole run before anything is posted.
+
+If a run stops at a file, check Instagram before the next run: the file may be online anyway.
 
 Run `start.bat stats` to show posts oldest first. Each row displays the local posting time, kind,
 file name, and latest recorded cumulative views, likes, and replies. A `-` view count means

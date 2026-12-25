@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from instagram_publisher.errors import PublishError
-from instagram_publisher.video_shrinker import shrink_video
+from instagram_publisher.video_tools import make_thumbnail, shrink_video, video_duration
 
 SOURCE = Path("clip.mp4")
 LIMIT = 1_000_000
@@ -14,9 +14,9 @@ LIMIT = 1_000_000
 
 @pytest.fixture
 def run(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
-    monkeypatch.setattr("instagram_publisher.video_shrinker.MAX_FILE_BYTES", LIMIT)
+    monkeypatch.setattr("instagram_publisher.video_tools.MAX_FILE_BYTES", LIMIT)
     mock = MagicMock(spec=subprocess.run)
-    monkeypatch.setattr("instagram_publisher.video_shrinker.subprocess.run", mock)
+    monkeypatch.setattr("instagram_publisher.video_tools.subprocess.run", mock)
     return mock
 
 
@@ -31,6 +31,11 @@ def _tools(duration: str, output: bytes | None = b"video") -> Callable[..., subp
     return fake
 
 
+def test_duration_is_read_in_seconds(run: MagicMock) -> None:
+    run.side_effect = _tools("12.480000\n")
+    assert video_duration(SOURCE) == 12.48
+
+
 def test_bitrate_fits_the_size_limit(run: MagicMock, tmp_path: Path) -> None:
     run.side_effect = _tools("10.0\n")
     shrink_video(SOURCE, tmp_path / "out.mp4")
@@ -43,8 +48,10 @@ def test_bitrate_fits_the_size_limit(run: MagicMock, tmp_path: Path) -> None:
 def test_unusable_duration_is_an_error(run: MagicMock, tmp_path: Path, duration: str) -> None:
     run.side_effect = _tools(duration)
     with pytest.raises(PublishError, match="clip.mp4.*duration"):
+        video_duration(SOURCE)
+    with pytest.raises(PublishError, match="clip.mp4.*duration"):
         shrink_video(SOURCE, tmp_path / "out.mp4")
-    run.assert_called_once()
+    assert [call.args[0][0] for call in run.call_args_list] == ["ffprobe", "ffprobe"]
 
 
 def test_too_long_video_is_not_converted(run: MagicMock, tmp_path: Path) -> None:
@@ -72,3 +79,25 @@ def test_tool_failure_names_the_reason(run: MagicMock, tmp_path: Path, failure: 
     run.side_effect = failure
     with pytest.raises(PublishError, match=f"clip.mp4.*ffprobe.*{message}"):
         shrink_video(SOURCE, tmp_path / "out.mp4")
+
+
+def test_thumbnail_is_the_first_frame(run: MagicMock, tmp_path: Path) -> None:
+    run.side_effect = _tools("")
+    target = tmp_path / "out.jpg"
+    make_thumbnail(SOURCE, target)
+    options = ["-nostdin", "-v", "error", "-y", "-i", str(SOURCE), "-frames:v", "1", "-q:v", "2"]
+    run.assert_called_once()
+    assert run.call_args.args[0] == ["ffmpeg", *options, str(target)]
+
+
+@pytest.mark.parametrize("output", [None, b""])
+def test_missing_or_empty_thumbnail_is_an_error(run: MagicMock, tmp_path: Path, output: bytes | None) -> None:
+    run.side_effect = _tools("", output)
+    with pytest.raises(PublishError, match="clip.mp4.*thumbnail"):
+        make_thumbnail(SOURCE, tmp_path / "out.jpg")
+
+
+def test_failed_thumbnail_names_the_reason(run: MagicMock, tmp_path: Path) -> None:
+    run.side_effect = subprocess.CalledProcessError(1, "ffmpeg", stderr="Invalid data")
+    with pytest.raises(PublishError, match="clip.mp4.*ffmpeg.*Invalid data"):
+        make_thumbnail(SOURCE, tmp_path / "out.jpg")

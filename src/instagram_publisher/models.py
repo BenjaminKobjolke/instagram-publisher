@@ -2,9 +2,21 @@
 
 from dataclasses import dataclass
 from enum import StrEnum
+from pathlib import Path
 from typing import assert_never
 
-from instagram_publisher.constants import POST_TRACK_SECONDS, STORY_LIFETIME_SECONDS
+from instagram_publisher.constants import (
+    MEDIA_MIMETYPES,
+    POST_MAX_VIDEO_SECONDS,
+    POST_TRACK_SECONDS,
+    STORY_LIFETIME_SECONDS,
+    STORY_MAX_VIDEO_SECONDS,
+    VIDEO_KIND,
+)
+
+
+def is_video(path: Path) -> bool:
+    return MEDIA_MIMETYPES.get(path.suffix.lower(), "").startswith(f"{VIDEO_KIND}/")
 
 
 class PostKind(StrEnum):
@@ -20,6 +32,34 @@ class PostKind(StrEnum):
                 return POST_TRACK_SECONDS
             case unexpected:
                 assert_never(unexpected)
+
+    @property
+    def max_video_seconds(self) -> int:
+        match self:
+            case PostKind.STORY:
+                return STORY_MAX_VIDEO_SECONDS
+            case PostKind.POST:
+                return POST_MAX_VIDEO_SECONDS
+            case unexpected:
+                assert_never(unexpected)
+
+
+@dataclass(frozen=True)
+class SelectedFile:
+    path: Path
+    sha256: str
+    kind: PostKind
+    caption: str
+    already_posted: bool
+    needs_shrinking: bool
+
+
+@dataclass(frozen=True)
+class Upload:
+    path: Path
+    kind: PostKind
+    caption: str
+    thumbnail: Path | None
 
 
 @dataclass(frozen=True)

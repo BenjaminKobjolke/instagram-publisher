@@ -2,10 +2,20 @@
 
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 
+from instagram_publisher.instagram_client import InstagramClient
+from instagram_publisher.publisher import Publisher
+from instagram_publisher.settings import Settings
 from instagram_publisher.store import PostStore
+from instagram_publisher.video_tools import shrink_video, video_duration
+
+
+@pytest.fixture
+def settings(tmp_path: Path) -> Settings:
+    return Settings(tmp_path / "db.sqlite3", "test_user", "test_password", tmp_path / "local" / "session.json")
 
 
 @pytest.fixture
@@ -28,3 +38,40 @@ def set_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Callable[[], Pat
         return db_path
 
     return apply
+
+
+@pytest.fixture
+def images(tmp_path: Path) -> Path:
+    folder = tmp_path / "images"
+    folder.mkdir()
+    return folder
+
+
+@pytest.fixture
+def duration(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
+    """Pretend that ffmpeg is installed and that every video lasts one second."""
+    mock = MagicMock(spec=video_duration, return_value=1.0)
+    monkeypatch.setattr("instagram_publisher.publisher.is_available", lambda: True)
+    monkeypatch.setattr("instagram_publisher.publisher.video_duration", mock)
+    return mock
+
+
+@pytest.fixture
+def shrink(monkeypatch: pytest.MonkeyPatch, duration: MagicMock) -> MagicMock:
+    """Limit files to 5 bytes and replace the conversion by one that writes "tiny"."""
+    mock = MagicMock(spec=shrink_video, side_effect=lambda source, target: target.write_bytes(b"tiny"))
+    monkeypatch.setattr("instagram_publisher.publisher.MAX_FILE_BYTES", 5)
+    monkeypatch.setattr("instagram_publisher.publisher.shrink_video", mock)
+    return mock
+
+
+@pytest.fixture
+def client() -> MagicMock:
+    mock = MagicMock(spec=InstagramClient)
+    mock.post.side_effect = lambda upload: f"ID-{upload.kind.value}-{upload.path.name}"
+    return mock
+
+
+@pytest.fixture
+def publisher(client: MagicMock, store: PostStore, settings: Settings) -> Publisher:
+    return Publisher(client, store, settings)
