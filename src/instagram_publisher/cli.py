@@ -8,10 +8,12 @@ import sys
 import unicodedata
 from collections.abc import Iterable, Sequence
 from datetime import datetime
+from enum import StrEnum
 from pathlib import Path
 
 from instagram_publisher.app_logger import AppLogger
 from instagram_publisher.collector import Collector
+from instagram_publisher.constants import POLL_SECONDS
 from instagram_publisher.errors import AppError
 from instagram_publisher.instagram_client import InstagramClient
 from instagram_publisher.models import PostKind, SelectedFile
@@ -29,21 +31,29 @@ CAPTION_PREVIEW_CHARS = 40
 _EMOJI_CATEGORIES = {"So", "Sk", "Cf", "Mn", "Zs"}
 
 
+class Command(StrEnum):
+    STATS = "stats"
+    LOGIN = "login"
+    PUBLISH = "publish"
+    SYNC = "sync"
+    LISTEN = "listen"
+
+
 def create_argument_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="instagram-publisher",
         description="Log in to Instagram, publish images and videos, and collect and show statistics.",
     )
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("stats", help="print the latest recorded totals for each post")
+    commands.add_parser(Command.STATS, help="print the latest recorded totals for each post")
     login = commands.add_parser(
-        "login",
+        Command.LOGIN,
         help="log in to Instagram and save the session; the only command that may ask for input",
         description="Log in to Instagram and save the session. "
         "This is the only command that prompts: it asks for a code when Instagram sends one.",
     )
     login.add_argument("--code", default="", help="two-factor authentication code")
-    publish = commands.add_parser("publish", help="post one image or video, or all of a folder in filename order")
+    publish = commands.add_parser(Command.PUBLISH, help="post one image or video, or all of a folder in filename order")
     publish.add_argument("path", type=Path, help="file or folder")
     publish.add_argument(
         "--as",
@@ -56,15 +66,15 @@ def create_argument_parser() -> argparse.ArgumentParser:
         "--caption", help="text for --as post; a text file with the same name next to a file replaces it"
     )
     publish.add_argument("--dry-run", action="store_true", help="list the files without contacting Instagram")
-    commands.add_parser("sync", help="read the views, likes and replies of live stories and posts once")
-    commands.add_parser("listen", help="repeat sync every 15 minutes until Ctrl-C")
+    commands.add_parser(Command.SYNC, help="read the views, likes and replies of live stories and posts once")
+    commands.add_parser(Command.LISTEN, help=f"repeat sync every {POLL_SECONDS // 60} minutes until Ctrl-C")
     return parser
 
 
 def _parse_arguments(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = create_argument_parser()
     args = parser.parse_args(argv)
-    if args.command == "publish" and args.kind == PostKind.STORY and args.caption is not None:
+    if args.command == Command.PUBLISH and args.kind == PostKind.STORY and args.caption is not None:
         parser.error("--caption needs --as post, stories have no caption")
     return args
 
@@ -143,18 +153,18 @@ def _listen(collector: Collector) -> int:
 
 
 def _run(args: argparse.Namespace, settings: Settings) -> int:
-    if args.command == "login":
+    if args.command == Command.LOGIN:
         with InstagramClient(settings) as client:
             return _login(client, args.code)
     with PostStore(settings.db_path) as store:
-        if args.command == "stats":
+        if args.command == Command.STATS:
             return _stats(store)
         with InstagramClient(settings) as client:
-            if args.command == "publish":
+            if args.command == Command.PUBLISH:
                 return _publish(Publisher(client, store, settings), args)
-            if args.command == "sync":
+            if args.command == Command.SYNC:
                 return _sync(Collector(client, store, settings))
-            if args.command == "listen":
+            if args.command == Command.LISTEN:
                 return _listen(Collector(client, store, settings))
         raise AppError(f"Unsupported command: {args.command}")
 
