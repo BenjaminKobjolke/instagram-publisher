@@ -3,8 +3,8 @@ revision = 5
 requires-python = ">=3.11, <3.13"
 resolution-markers = [
     "python_full_version >= '3.12' and sys_platform == 'android'",
-    "python_full_version < '3.12' and sys_platform == 'android'",
     "python_full_version >= '3.12' and sys_platform != 'android'",
+    "python_full_version < '3.12' and sys_platform == 'android'",
     "python_full_version < '3.12' and sys_platform != 'android'",
 ]
 
@@ -251,6 +251,7 @@ dependencies = [
     { name = "aiograpi" },
     { name = "pydantic", version = "2.12.5", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'android'" },
     { name = "pydantic", version = "2.14.4", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'android'" },
+    { name = "python-dotenv" },
     { name = "statistics-api-supplier-library" },
 ]
 
@@ -267,6 +268,7 @@ dev = [
 requires-dist = [
     { name = "aiograpi", specifier = ">=2.1.25" },
     { name = "pydantic", specifier = ">=2.12.5" },
+    { name = "python-dotenv", specifier = ">=1.2.4" },
     { name = "statistics-api-supplier-library", editable = "../../Intern/statistics-api-supplier-library" },
 ]
 

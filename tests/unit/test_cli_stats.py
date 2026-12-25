@@ -1,3 +1,4 @@
+import os
 import sqlite3
 from collections.abc import Callable
 from pathlib import Path
@@ -70,6 +71,19 @@ def test_missing_path_and_legacy_database_return_one(
     captured = capsys.readouterr()
     assert captured.out == ""
     assert "unknown schema" in captured.err
+
+
+def test_env_file_fills_in_what_the_environment_lacks(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, env_file: Path
+) -> None:
+    for key in ("DB_PATH", "IG_PASSWORD"):
+        monkeypatch.delenv(key)
+    db_path = tmp_path / "from_file.sqlite3"
+    env_file.write_text(f"DB_PATH='{db_path}'\nIG_PASSWORD='a${{b}}#c'\nIG_USERNAME=from_file\n", encoding="utf-8")
+    assert main(["stats"]) == 0
+    assert db_path.exists()
+    assert os.environ["IG_PASSWORD"] == "a${b}#c"
+    assert os.environ["IG_USERNAME"] == "test_user"
 
 
 def test_unusable_database_returns_one(db_path: Path) -> None:

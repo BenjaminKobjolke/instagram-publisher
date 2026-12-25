@@ -1,4 +1,4 @@
-"""Local settings read from environment variables; see .env.example."""
+"""Local settings read from environment variables and .env; see .env.example."""
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -17,6 +17,8 @@ from instagram_publisher.constants import (
 )
 from instagram_publisher.errors import ConfigError
 
+# In the project folder, so the tool finds it from any working directory.
+ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 DEFAULT_LOG_LEVEL = "INFO"
 LOG_LEVELS = ("DEBUG", DEFAULT_LOG_LEVEL, "WARNING", "ERROR")
 

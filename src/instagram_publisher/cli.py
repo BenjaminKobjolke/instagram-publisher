@@ -10,6 +10,8 @@ from collections.abc import Iterable, Sequence
 from enum import StrEnum
 from pathlib import Path
 
+from dotenv import load_dotenv
+
 from instagram_publisher.account_history import AccountHistory, quote_names
 from instagram_publisher.app_logger import AppLogger
 from instagram_publisher.collector import Collector
@@ -19,7 +21,7 @@ from instagram_publisher.instagram_client import InstagramClient
 from instagram_publisher.models import PostKind, RepostKind, SelectedFile, format_local_time
 from instagram_publisher.publisher import Publisher
 from instagram_publisher.reposter import Reposter, post_code
-from instagram_publisher.settings import DEFAULT_LOG_LEVEL, Settings
+from instagram_publisher.settings import DEFAULT_LOG_LEVEL, ENV_FILE, Settings
 from instagram_publisher.store import PostStore
 from instagram_publisher.submitter import Submitter
 
@@ -253,6 +255,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             stream.reconfigure(encoding="utf-8")
     AppLogger.configure(DEFAULT_LOG_LEVEL)
     try:
+        # No interpolation: a password may contain ${...}.
+        load_dotenv(ENV_FILE, override=False, interpolate=False)
         settings = Settings.from_env(os.environ)
         AppLogger.configure(settings.log_level)
         return _run(args, settings)

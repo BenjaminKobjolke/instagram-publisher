@@ -12,6 +12,7 @@ requires-python = ">=3.11,<3.13"
 dependencies = [
     "aiograpi>=2.1.25",
     "pydantic>=2.12.5",
+    "python-dotenv>=1.2.4",
     "statistics-api-supplier-library",
 ]
 

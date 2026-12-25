@@ -18,7 +18,7 @@ statistics-api, which feeds the statistics dashboard. The sibling tool for Whats
 - The private `statistics-api-supplier-library`, checked out at `../../Intern/statistics-api-supplier-library` relative
   to this repository. Without access to it, the tool cannot be installed.
 
-Python packages: `aiograpi`, `pydantic`.
+Python packages: `aiograpi`, `pydantic`, `python-dotenv`.
 
 ## Setup
 
@@ -36,6 +36,9 @@ Python packages: `aiograpi`, `pydantic`.
    Every command needs all variables except `LOG_LEVEL`. For the two optional ones of statistics-api, see
    [below](#statistics-api-optional). Relative paths depend on the folder you start the tool from, so use absolute ones
    to start it from anywhere.
+   The tool reads `.env` from the project folder itself, so `uv run instagram-publisher <command>` works as well as
+   `start.bat`, for example in a scheduler. A variable that is already set in the environment wins over `.env`.
+   Details: [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
 3. Run `start.bat login`. With two-factor authentication, run `start.bat login --code <code>`.
 
 **Another account:** change `IG_USERNAME`, `IG_PASSWORD` and `SESSION_PATH`. If the saved session belongs to another

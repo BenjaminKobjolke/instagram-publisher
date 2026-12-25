@@ -19,6 +19,14 @@ from instagram_publisher.video_tools import shrink_video, video_duration
 from tests.helpers import LEGACY_DATABASE, NOW, TEST_ACCOUNT, TEST_USER_ID, make_account, open_store, run_sql
 
 
+@pytest.fixture(autouse=True)
+def env_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """Keep the developer's .env, with the real account and API key, out of every test."""
+    path = tmp_path / ".env"
+    monkeypatch.setattr("instagram_publisher.cli.ENV_FILE", path)
+    return path
+
+
 @pytest.fixture
 def settings(tmp_path: Path) -> Settings:
     return Settings(tmp_path / "db.sqlite3", "test_user", "test_password", tmp_path / "local" / "session.json")
