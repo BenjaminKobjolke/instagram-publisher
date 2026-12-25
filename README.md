@@ -1,8 +1,8 @@
 # Instagram Publisher
 
 Command line tool that posts images and videos to Instagram, as stories or to the feed, and records their views, likes
-and replies in a local SQLite file. The sibling tool for WhatsApp status is
-[WhatsApp Publisher](https://github.com/BenjaminKobjolke/whatsapp-publisher).
+and replies in a local SQLite file. It can also submit them to statistics-api, which feeds the statistics dashboard. The
+sibling tool for WhatsApp status is [WhatsApp Publisher](https://github.com/BenjaminKobjolke/whatsapp-publisher).
 
 > [!WARNING]
 > This tool uses Instagram's private API through [aiograpi](https://pypi.org/project/aiograpi/), which Instagram's
@@ -14,6 +14,8 @@ and replies in a local SQLite file. The sibling tool for WhatsApp status is
 - Windows with [uv](https://docs.astral.sh/uv/) and Python 3.11 or 3.12
 - An Instagram account
 - For videos: [ffmpeg](https://ffmpeg.org/) with `ffprobe`, both on the `PATH`
+- The private `statistics-api-supplier-library`, checked out at `../../Intern/statistics-api-supplier-library` relative
+  to this repository. Without access to it, the tool cannot be installed.
 
 Python packages: `aiograpi`, `pydantic`.
 
@@ -30,8 +32,9 @@ Python packages: `aiograpi`, `pydantic`.
    | `SESSION_PATH` | File that keeps the login session. **It is a login secret like the password: never share or commit it.** Choose another file when you change `IG_USERNAME`. |
    | `LOG_LEVEL` | `DEBUG`, `INFO`, `WARNING` or `ERROR`. Optional, the default is `INFO`. |
 
-   Every command needs all variables except `LOG_LEVEL`. Relative paths depend on the folder you start the tool from,
-   so use absolute ones to start it from anywhere.
+   Every command needs all variables except `LOG_LEVEL`. For the two optional ones of statistics-api, see
+   [below](#statistics-api-optional). Relative paths depend on the folder you start the tool from, so use absolute ones
+   to start it from anywhere.
 3. Run `start.bat login`. With two-factor authentication, run `start.bat login --code <code>`.
 
 ## Usage
@@ -44,6 +47,7 @@ start.bat publish "D:\path\to\media\beach.jpg" --as post --caption "At the beach
 start.bat sync
 start.bat listen
 start.bat stats
+start.bat submit
 ```
 
 | Command | What it does |
@@ -51,8 +55,9 @@ start.bat stats
 | `login` | Logs in, saves the session and prints `logged in as <name>`. `--code <code>` passes a two-factor code. If Instagram sends a code by SMS or email, the command asks for it. No other command ever prompts. |
 | `publish <path>` | Posts a single jpg, jpeg, png or mp4 file, or all of them in a folder one after another, in filename order. Without options they become stories. `--as post` posts to the feed instead, where videos become Reels. `--caption <text>` sets the text of feed posts. `--dry-run` only lists the files and does not contact Instagram. |
 | `sync` | Updates the views, likes and replies of stories from the last 24 hours and feed posts from the last 30 days once. |
-| `listen` | Repeats `sync` every 15 minutes until you press Ctrl-C. |
+| `listen` | Repeats `sync` every 15 minutes until you press Ctrl-C. Submits to statistics-api every hour if configured. |
 | `stats` | Prints the latest recorded views, likes and replies per post, oldest first, without contacting Instagram. |
+| `submit` | Sends the recorded views, likes and replies of the last 30 days to statistics-api once, without contacting Instagram. |
 
 **Run `sync` or `listen` while a story is live.** The numbers of a story are only read during its first 24 hours.
 
@@ -68,6 +73,25 @@ Details: [docs/PUBLISHING.md](docs/PUBLISHING.md).
 
 Only feed posts have a caption. A UTF-8 text file with the same name next to a file, such as `beach.txt` for
 `beach.jpg`, replaces the text of `--caption`. `--caption` without `--as post` is an error.
+
+## Statistics API (optional)
+
+1. In the `statistics-api` checkout, create a supplier. The key is printed once:
+   `tools\create_supplier.bat instagram "<name>" --all`. Use `--users=<xida user id>` instead of `--all` to limit who
+   sees it.
+2. Enter both values in `.env`, run `start.bat submit` and restart `listen`:
+
+| Variable | Meaning |
+|---|---|
+| `IGP_STATISTICS_API_URL` | Base URL of statistics-api, for example `http://localhost/statistics-api` |
+| `IGP_STATISTICS_API_KEY` | Supplier key of type `instagram`. Never commit it. |
+
+Leave both empty to switch submitting off. Use one supplier per Instagram account.
+
+Sent per post: media ID, story or post, file name, **complete local file path**, posting time, views, likes and number
+of replies. Everyone who may see the supplier in the dashboard can read the path. Reply texts and viewers are never sent.
+
+Details: [docs/STATISTICS_API.md](docs/STATISTICS_API.md).
 
 ## Limits
 
@@ -88,6 +112,7 @@ exits with 0.
 ## Development
 
 ```bat
+git submodule update --init   :: contract/, test input only
 tools\run_tests.bat
 tools\run_integration_tests.bat
 uv run ruff check .
@@ -95,7 +120,7 @@ uv run ruff format --check .
 uv run mypy src tests
 ```
 
-The tests never contact Instagram.
+The tests never contact Instagram or a real statistics-api.
 
 ## License
 

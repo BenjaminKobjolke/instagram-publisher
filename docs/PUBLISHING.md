@@ -14,6 +14,7 @@ Not everything here has been seen with a real account yet, see [Not yet confirme
 | `sync` | Once | A login, then viewers and chats for stories, the newest own posts for feed posts | Session file, `replies`, `totals` |
 | `listen` | Until Ctrl-C | The same as `sync`, every 15 minutes | The same as `sync` |
 | `stats` | Once | Nothing, reads the database only | Nothing |
+| `submit` | Once | Nothing, sends the database figures to statistics-api | Nothing |
 
 `publish --dry-run` does not log in either. Every command except `login` creates the database when it is missing.
 
@@ -23,6 +24,8 @@ read the posts. `stats` shows the posts of all accounts in the database.
 
 `listen` waits 15 minutes after each round, also after a failed one. Reading more often could get the account flagged as
 automated. For the same reason aiograpi waits 1 to 3 seconds between requests.
+
+If statistics-api is configured, `listen` also submits every hour, see [STATISTICS_API.md](STATISTICS_API.md).
 
 Results are printed to stdout. Everything else is logged to stderr, one JSON object per line. `listen` prints nothing to
 stdout, its results are in the log.
@@ -199,11 +202,10 @@ These points are assumptions in the code. No run with a real account has confirm
 - Views of photo posts
 - Splitting long videos
 - Realtime events; `listen` asks every 15 minutes instead
-- Submitting the numbers to statistics-api
 
 ## Code
 
 All in `src/instagram_publisher/`: `cli.py` (commands and output), `publisher.py` (posting), `video_tools.py` (ffmpeg),
-`collector.py` (`sync` and `listen`), `instagram_client.py` (aiograpi and error messages), `store.py` (SQLite),
-`models.py` (typed records and validation of replies), `settings.py` (`.env` values), `constants.py` (limits),
-`app_logger.py` (log), `errors.py` (expected failures).
+`collector.py` (`sync` and `listen`), `submitter.py` (`submit`), `instagram_client.py` (aiograpi and error messages),
+`store.py` (SQLite), `models.py` (typed records and validation of replies), `settings.py` (`.env` values),
+`constants.py` (limits), `app_logger.py` (log), `errors.py` (expected failures).
