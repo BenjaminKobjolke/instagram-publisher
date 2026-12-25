@@ -46,7 +46,9 @@ if errorlevel 1 (
 
 echo === [1/2] live-graph AST refresh (no LLM) : %CODE_DIR% ===
 set "GRAPHIFY_OUT=%CD%\graphify-out"
-"%GRAPHIFY%" update "%CD%\%CODE_DIR%"
+REM RC collects any failing step, so callers see a failed refresh in the exit code.
+set "RC=0"
+"%GRAPHIFY%" update "%CD%\%CODE_DIR%" || set "RC=1"
 echo.
 
 echo === [2/2] smoke test: live root graph ===
@@ -58,15 +60,15 @@ if not exist "graphify-out\graph.json" (
 REM Report directed flag + node count of the LIVE root graph (should be directed:True).
 if exist "graphify-out\.graphify_python" (
   set /p GPY2=<graphify-out\.graphify_python
-  "!GPY2!" -c "import json;d=json.load(open('graphify-out/graph.json',encoding='utf-8'));print('directed:',d.get('directed'),'  nodes:',len(d.get('nodes',[])))"
+  "!GPY2!" -c "import json;d=json.load(open('graphify-out/graph.json',encoding='utf-8'));print('directed:',d.get('directed'),'  nodes:',len(d.get('nodes',[])));raise SystemExit(None if d.get('directed') is True else 'ERROR: the graph is not directed.')" || set "RC=1"
 )
 echo.
 echo --- god nodes (top 5) ---
-"%GRAPHIFY%" god-nodes --top 5
+"%GRAPHIFY%" god-nodes --top 5 || set "RC=1"
 echo.
 echo --- sample query ---
 REM --context call: follow call edges; a question mentioning "modules" otherwise gets import context and may show only one node.
-"%GRAPHIFY%" query "What are the main modules and how do they connect?" --context call
+"%GRAPHIFY%" query "What are the main modules and how do they connect?" --context call || set "RC=1"
 
 popd
-endlocal
+endlocal & exit /b %RC%
