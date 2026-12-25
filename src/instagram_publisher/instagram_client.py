@@ -2,6 +2,7 @@
 
 import asyncio
 import io
+from collections import Counter
 from collections.abc import Awaitable, Callable, Coroutine
 from contextlib import redirect_stdout
 from types import TracebackType
@@ -21,12 +22,20 @@ from aiograpi.exceptions import (
 )
 from aiograpi.httpx_ext import HTTPError
 from aiograpi.mixins.challenge import ChallengeChoice
+from aiograpi.types import DirectMessage, DirectThread, Media, Viewer
 from pydantic import ValidationError
 
 from instagram_publisher.app_logger import AppLogger
-from instagram_publisher.constants import ENV_IG_PASSWORD, REQUEST_DELAY_RANGE
+from instagram_publisher.constants import (
+    ENV_IG_PASSWORD,
+    FEED_PAGE_SIZE,
+    INBOX_THREADS,
+    MEDIA_TYPE_VIDEO,
+    REEL_SHARE_ITEM,
+    REQUEST_DELAY_RANGE,
+)
 from instagram_publisher.errors import InstagramError
-from instagram_publisher.models import PostKind, Upload, is_video
+from instagram_publisher.models import PostKind, Reply, StoryCounts, Totals, Upload, is_video, parse_story_reply
 from instagram_publisher.settings import Settings
 
 Answer = TypeVar("Answer")
@@ -67,6 +76,17 @@ def _challenge_code_handler(ask_code: AskCode | None) -> Callable[..., Awaitable
         return await asyncio.to_thread(ask_code, f"Enter the code Instagram sent by {channel}: ")
 
     return handler
+
+
+def _story_reply(message: DirectMessage) -> Reply | None:
+    if message.item_type != REEL_SHARE_ITEM or not message.reel_share or message.is_sent_by_viewer:
+        return None
+    try:
+        return parse_story_reply(message.id, message.reel_share)
+    except ValidationError:
+        # Only the keys: the values hold the text of a private chat.
+        AppLogger.debug("Direct item skipped", item_type=message.item_type, keys=sorted(message.reel_share))
+        return None
 
 
 async def _refuse_password_change(username: str) -> str:
@@ -124,6 +144,37 @@ class InstagramClient:
         # aiograpi prints its video analysis, which would mix with the results of the command.
         with redirect_stdout(io.StringIO()):
             return str(self._run(operation).pk)
+
+    def story_counts(self, media_id: str) -> StoryCounts:
+        # Instagram provides neither a total count nor a time per viewer, so the whole list is read and counted.
+        viewers: list[Viewer] = self._run(self._api.story_viewers(media_id))
+        return StoryCounts(views=len(viewers), likes=sum(viewer.has_liked for viewer in viewers))
+
+    def post_totals(self) -> dict[str, Totals]:
+        """Read the counters of the newest own posts, by media id."""
+        # shortcut: only the newest FEED_PAGE_SIZE own posts are refreshed; Instagram has no request for the
+        # counters of given ids. Read posts one by one with media_info if tool posts fall off the first page.
+        medias: list[Media]
+        medias, _ = self._run(self._api.user_medias_paginated_v1(self._api.user_id, FEED_PAGE_SIZE))
+        return {
+            str(media.pk): Totals(
+                # A missing play count can arrive as 0.
+                views=(media.play_count or media.view_count or 0) if media.media_type == MEDIA_TYPE_VIDEO else None,
+                likes=media.like_count,
+                replies=media.comment_count or 0,
+            )
+            for media in medias
+        }
+
+    def story_replies(self) -> list[Reply]:
+        """Read the replies to stories from the inbox and the message requests."""
+        threads: list[DirectThread] = [
+            *self._run(self._api.direct_threads(amount=INBOX_THREADS)),
+            *self._run(self._api.direct_pending_inbox(INBOX_THREADS)),
+        ]
+        messages = [message for thread in threads for message in thread.messages]
+        AppLogger.debug("Direct messages read", item_types=dict(Counter(message.item_type for message in messages)))
+        return [reply for message in messages if (reply := _story_reply(message)) is not None]
 
     def _load_session(self) -> None:
         path = self._settings.session_path

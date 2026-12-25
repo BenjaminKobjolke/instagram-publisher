@@ -26,6 +26,20 @@ PROGRESS_SECONDS = 10
 STORY_LIFETIME_SECONDS = 24 * 60 * 60
 POST_TRACK_SECONDS = 30 * 24 * 60 * 60
 
+# The third known type, a mention, is not a reply to a story.
+STORY_REPLY_TYPES = frozenset({"reply", "reaction"})
+REEL_SHARE_ITEM = "reel_share"
+MEDIA_TYPE_VIDEO = 2
+
+# Chats per inbox call and own posts per poll: one page each, to keep the number of requests low.
+INBOX_THREADS = 20
+FEED_PAGE_SIZE = 30
+
+# Reading more often could get the account flagged as automated.
+POLL_SECONDS = 15 * 60
+# Windows delivers Ctrl-C only between two waits.
+MAX_WAIT_SECONDS = 1
+
 # aiograpi waits this many seconds between requests, so that the account does not look automated.
 REQUEST_DELAY_RANGE = [1, 3]
 AIOGRAPI_LOGGERS = ("aiograpi", "private_request", "public_request", "graphql_request")

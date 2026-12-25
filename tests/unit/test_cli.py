@@ -1,6 +1,7 @@
 import sqlite3
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from unittest.mock import MagicMock, create_autospec, patch
@@ -10,7 +11,7 @@ import pytest
 from instagram_publisher.cli import main
 from instagram_publisher.errors import InstagramError
 from instagram_publisher.instagram_client import InstagramClient
-from instagram_publisher.models import PostKind, Reply, Totals
+from instagram_publisher.models import PostKind, Reply, StoryCounts, Totals
 from instagram_publisher.store import PostStore
 from tests.helpers import make_files, make_post
 
@@ -36,10 +37,10 @@ def test_help_lists_the_commands(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as error:
         main(["--help"])
     assert error.value.code == 0
-    assert "{stats,login,publish}" in capsys.readouterr().out
+    assert "{stats,login,publish,sync,listen}" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("argv", [[], ["nope"], ["sync"], ["listen"], ["submit"]])
+@pytest.mark.parametrize("argv", [[], ["nope"], ["submit"]])
 def test_other_commands_are_not_available(argv: list[str]) -> None:
     with pytest.raises(SystemExit) as error:
         main(argv)
@@ -237,3 +238,46 @@ def test_failed_publish_returns_one_and_keeps_the_earlier_lines(
     captured = capsys.readouterr()
     assert captured.out == "posted  1.jpg\n"
     assert "Stopped at 2.jpg: no answer" in captured.err
+
+
+@pytest.fixture
+def live_stories(db_path: Path) -> None:
+    with PostStore(db_path) as store:
+        for media_id in ("1", "2"):
+            store.add_post(make_post(media_id, "test_user", posted_at=int(time.time())))
+
+
+@pytest.mark.usefixtures("live_stories")
+def test_sync_prints_the_number_of_updated_media(client: MagicMock, capsys: pytest.CaptureFixture[str]) -> None:
+    client.story_replies.return_value = []
+    client.story_counts.return_value = StoryCounts(views=3, likes=1)
+    assert main(["sync"]) == 0
+    assert capsys.readouterr().out == "2 media updated, 0 failed\n"
+
+
+@pytest.mark.usefixtures("live_stories")
+def test_partly_failed_sync_returns_one(client: MagicMock, capsys: pytest.CaptureFixture[str]) -> None:
+    client.story_replies.return_value = []
+    client.story_counts.side_effect = [InstagramError("gone"), StoryCounts(views=3, likes=1)]
+    assert main(["sync"]) == 1
+    assert capsys.readouterr().out == "1 media updated, 1 failed\n"
+
+
+def test_sync_without_a_login_returns_one(client: MagicMock, capsys: pytest.CaptureFixture[str]) -> None:
+    client.login.side_effect = InstagramError("IG_PASSWORD is wrong")
+    assert main(["sync"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "IG_PASSWORD is wrong" in captured.err
+
+
+def test_listen_stops_cleanly_on_ctrl_c(
+    client: MagicMock, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("LOG_LEVEL", "INFO")
+    client.login.side_effect = KeyboardInterrupt
+    assert main(["listen"]) == 0
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "Stopped" in captured.err
+    client.__exit__.assert_called_once()

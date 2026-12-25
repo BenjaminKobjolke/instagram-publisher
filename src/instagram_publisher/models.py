@@ -1,9 +1,12 @@
 """Typed records shared by Instagram storage and command operations."""
 
+import re
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import assert_never
+from typing import Annotated, Any, assert_never
+
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
 from instagram_publisher.constants import (
     MEDIA_MIMETYPES,
@@ -11,6 +14,7 @@ from instagram_publisher.constants import (
     POST_TRACK_SECONDS,
     STORY_LIFETIME_SECONDS,
     STORY_MAX_VIDEO_SECONDS,
+    STORY_REPLY_TYPES,
     VIDEO_KIND,
 )
 
@@ -80,6 +84,18 @@ class Totals:
 
 
 @dataclass(frozen=True)
+class StoryCounts:
+    views: int
+    likes: int
+
+
+@dataclass(frozen=True)
+class SyncResult:
+    synced: int
+    failed: int
+
+
+@dataclass(frozen=True)
 class Reply:
     reply_id: str
     media_id: str
@@ -91,3 +107,37 @@ class PostStats:
     post: Post
     totals: Totals | None
     reply_texts: tuple[str, ...]
+
+
+def parse_media_id(raw: Any) -> str:
+    """Reduce a media ID, which can be a number or <pk>_<user id>, to its pk."""
+    match = re.fullmatch(r"([0-9]+)(_[0-9]+)?", str(raw)) if isinstance(raw, int | str) else None
+    if match is None:
+        # Without the value: this text ends up in validation errors, which are logged.
+        raise ValueError("media ID is missing or malformed")
+    return match[1]
+
+
+def _parse_shared_media(raw: Any) -> str:
+    if not isinstance(raw, dict):
+        raise ValueError("media is missing")
+    return parse_media_id(raw.get("pk") or raw.get("id"))
+
+
+class _PrivateModel(BaseModel):
+    # Validation errors are logged and must not show the text of private chats.
+    model_config = ConfigDict(hide_input_in_errors=True)
+
+
+class _ReelShare(_PrivateModel):
+    type: str
+    text: str | None = None
+    media_id: Annotated[str, BeforeValidator(_parse_shared_media)] = Field(alias="media")
+
+
+def parse_story_reply(message_id: str, reel_share: dict[str, Any]) -> Reply | None:
+    """Convert the reel_share of a direct message; None when it is not a reply to a story."""
+    share = _ReelShare.model_validate(reel_share)
+    if share.type not in STORY_REPLY_TYPES:
+        return None
+    return Reply(message_id, share.media_id, share.text or "")

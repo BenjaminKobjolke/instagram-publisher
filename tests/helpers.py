@@ -1,6 +1,9 @@
 """Builders shared by the unit and integration tests."""
 
+from datetime import UTC, datetime
 from pathlib import Path
+
+from aiograpi.types import DirectMessage, DirectThread
 
 from instagram_publisher.models import Post, PostKind
 
@@ -21,3 +24,12 @@ def make_post(
 def make_files(folder: Path, *names: str) -> None:
     for name in names:
         (folder / name).write_bytes(name.encode())
+
+
+def make_thread(*messages: dict[str, object]) -> DirectThread:
+    defaults = {"timestamp": datetime.now(UTC), "user_id": "private sender", "item_type": "reel_share"}
+    return DirectThread.model_construct(messages=[DirectMessage(**(defaults | message)) for message in messages])
+
+
+def story_reply(**fields: object) -> dict[str, object]:
+    return {"type": "reply", "text": "private words", "media": {"pk": 123}} | fields

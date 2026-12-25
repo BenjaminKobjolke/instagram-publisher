@@ -1,4 +1,4 @@
-"""Command line for the Instagram login, publishing and the recorded statistics."""
+"""Command line for the Instagram login, publishing, and collecting and showing statistics."""
 
 import argparse
 import io
@@ -11,6 +11,7 @@ from datetime import datetime
 from pathlib import Path
 
 from instagram_publisher.app_logger import AppLogger
+from instagram_publisher.collector import Collector
 from instagram_publisher.errors import AppError
 from instagram_publisher.instagram_client import InstagramClient
 from instagram_publisher.models import PostKind, SelectedFile
@@ -31,7 +32,7 @@ _EMOJI_CATEGORIES = {"So", "Sk", "Cf", "Mn", "Zs"}
 def create_argument_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="instagram-publisher",
-        description="Log in to Instagram, publish images and videos, and show the recorded statistics.",
+        description="Log in to Instagram, publish images and videos, and collect and show statistics.",
     )
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("stats", help="print the latest recorded totals for each post")
@@ -55,6 +56,8 @@ def create_argument_parser() -> argparse.ArgumentParser:
         "--caption", help="text for --as post; a text file with the same name next to a file replaces it"
     )
     publish.add_argument("--dry-run", action="store_true", help="list the files without contacting Instagram")
+    commands.add_parser("sync", help="read the views, likes and replies of live stories and posts once")
+    commands.add_parser("listen", help="repeat sync every 15 minutes until Ctrl-C")
     return parser
 
 
@@ -125,6 +128,20 @@ def _publish(publisher: Publisher, args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _sync(collector: Collector) -> int:
+    result = collector.sync()
+    print(f"{result.synced} media updated, {result.failed} failed")
+    return EXIT_FAILED if result.failed else EXIT_OK
+
+
+def _listen(collector: Collector) -> int:
+    try:
+        collector.listen()
+    except KeyboardInterrupt:
+        AppLogger.info("Stopped")
+    return EXIT_OK
+
+
 def _run(args: argparse.Namespace, settings: Settings) -> int:
     if args.command == "login":
         with InstagramClient(settings) as client:
@@ -132,9 +149,13 @@ def _run(args: argparse.Namespace, settings: Settings) -> int:
     with PostStore(settings.db_path) as store:
         if args.command == "stats":
             return _stats(store)
-        if args.command == "publish":
-            with InstagramClient(settings) as client:
+        with InstagramClient(settings) as client:
+            if args.command == "publish":
                 return _publish(Publisher(client, store, settings), args)
+            if args.command == "sync":
+                return _sync(Collector(client, store, settings))
+            if args.command == "listen":
+                return _listen(Collector(client, store, settings))
         raise AppError(f"Unsupported command: {args.command}")
 
 
