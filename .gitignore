@@ -29,3 +29,4 @@ tools/analyze_code_config.bat
 /PLAN.md
 /HANDOFF.md
 tmp/commit_msg.tmp
+.reasonix/
