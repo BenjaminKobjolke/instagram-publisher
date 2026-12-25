@@ -130,6 +130,9 @@ Leave both empty to switch submitting off. Use one supplier per Instagram accoun
 Sent per post: media ID, story or post, file name, **complete local file path**, posting time, views, likes and number
 of replies. Everyone who may see the supplier in the dashboard can read the path. Reply texts and viewers are never sent.
 
+While `listen` cannot read from Instagram, it reports that to statistics-api once per hour. The dashboard shows it until
+the tool submits again without a failure.
+
 Details: [docs/STATISTICS_API.md](docs/STATISTICS_API.md).
 
 ## Limits

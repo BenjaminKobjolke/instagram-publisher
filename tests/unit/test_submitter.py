@@ -202,3 +202,11 @@ def test_empty_database_submits_without_a_confirmed_account(store: PostStore) ->
         run = Submitter(SupplierConfig("http://api.test", KEY), store, "unknown").submit()
     sent.assert_called_once_with(run.to_json())
     assert (run.posts, run.daily) == ([], [])
+
+
+def test_error_report_names_the_whole_supplier(store: PostStore) -> None:
+    with api_stub(201, {"stored": True}) as (url, requests):
+        Submitter(SupplierConfig(url, KEY), store, TEST_ACCOUNT.username).report_error("Down")
+    (request,) = requests
+    assert request.path == "/api/v1/supplier-errors"
+    assert request.body == {"source_key": None, "source_name": None, "message": "Down"}

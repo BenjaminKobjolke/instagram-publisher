@@ -23,6 +23,7 @@ class Collector:
         self._store = store
         self._settings = settings
         self._submitter = submitter
+        self._sync_failure: str | None = None
 
     def sync(self) -> SyncResult:
         """Read all live media once; one failing story or post does not stop the others."""
@@ -44,9 +45,14 @@ class Collector:
             try:
                 result = self.sync()
                 AppLogger.info("Media updated", synced=result.synced, failed=result.failed)
+                total = result.synced + result.failed
+                self._sync_failure = (
+                    f"{result.failed} of {total} stories and posts could not be updated" if result.failed else None
+                )
             # Not only InstagramError: posts that are not linked yet can be linked while this waits.
             except AppError as error:
                 AppLogger.warning(f"Not synced, next attempt in {POLL_SECONDS // 60} minutes", error=error)
+                self._sync_failure = str(error)
             for _ in range(POLL_SECONDS // MAX_WAIT_SECONDS):
                 if self._submitter and time.monotonic() >= next_submit:
                     self._submit(self._submitter)
@@ -59,6 +65,9 @@ class Collector:
             AppLogger.info("Statistics submitted", posts=len(run.posts), days=len(run.daily))
         except SubmitError as error:
             AppLogger.warning(f"Statistics not submitted, next attempt in {SUBMIT_SECONDS // 60} minutes", error=error)
+        # After the submit: the stored run holds old figures and clears the error.
+        if self._sync_failure:
+            submitter.report_error(self._sync_failure)
 
     def _sync_stories(self, stories: Sequence[Post], day: str) -> int:
         if not stories:

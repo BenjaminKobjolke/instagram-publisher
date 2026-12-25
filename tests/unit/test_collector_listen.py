@@ -174,3 +174,27 @@ def test_first_submit_uses_the_account_that_the_first_sync_confirmed(
         Collector(client, store, renamed, submitter).listen()
     (body,) = sent.call_args.args
     assert [post["media_id"] for post in json.loads(body)["posts"]] == ["1"]
+
+
+@pytest.mark.usefixtures("waited")
+def test_a_lasting_sync_failure_is_reported_after_each_hourly_submit(
+    client: MagicMock, store: PostStore, settings: Settings, submitter: MagicMock
+) -> None:
+    # Four syncs per hour: the first hour fails, the second one works.
+    client.login.side_effect = [InstagramError("no answer")] * 4 + ["test_user"] * 4 + [KeyboardInterrupt]
+    with pytest.raises(KeyboardInterrupt):
+        Collector(client, store, settings, submitter).listen()
+    # The stored run clears the error, so the report has to follow it.
+    assert submitter.mock_calls == [call.submit(), call.report_error("no answer"), call.submit()]
+
+
+@pytest.mark.usefixtures("waited")
+def test_media_that_were_not_updated_are_reported(
+    client: MagicMock, store: PostStore, settings: Settings, submitter: MagicMock
+) -> None:
+    add_media(store, "1")
+    client.story_counts.side_effect = InstagramError("gone")
+    client.login.side_effect = ["test_user", KeyboardInterrupt]
+    with pytest.raises(KeyboardInterrupt):
+        Collector(client, store, settings, submitter).listen()
+    submitter.report_error.assert_called_once_with("1 of 1 stories and posts could not be updated")
