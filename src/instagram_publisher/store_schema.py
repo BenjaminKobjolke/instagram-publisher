@@ -1,0 +1,92 @@
+"""Creates the database tables and upgrades databases from before posts had an account number."""
+
+import sqlite3
+from contextlib import closing
+
+from instagram_publisher.errors import AppError
+
+# The tables as they were before the upgrade. Never change them: they are how an old database is recognized.
+_LEGACY_STATEMENTS = (
+    """
+    CREATE TABLE posts (
+        media_id TEXT PRIMARY KEY,
+        account TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        file_path TEXT NOT NULL,
+        sha256 TEXT NOT NULL,
+        posted_at INTEGER NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE replies (
+        media_id TEXT NOT NULL REFERENCES posts(media_id),
+        reply_id TEXT NOT NULL,
+        text TEXT NOT NULL,
+        PRIMARY KEY (media_id, reply_id)
+    )
+    """,
+    """
+    CREATE TABLE totals (
+        media_id TEXT NOT NULL REFERENCES posts(media_id),
+        day TEXT NOT NULL,
+        views INTEGER,
+        likes INTEGER NOT NULL,
+        replies INTEGER NOT NULL,
+        PRIMARY KEY (media_id, day)
+    )
+    """,
+)
+# accounts.username is NULL once the name belongs to another account.
+# posts.account_id is NULL while nobody has confirmed whose post it is; posts.account keeps the name of that time.
+_UPGRADE_STATEMENTS = (
+    "CREATE TABLE accounts (account_id TEXT NOT NULL PRIMARY KEY, username TEXT UNIQUE)",
+    "ALTER TABLE posts ADD COLUMN account_id TEXT REFERENCES accounts(account_id)",
+    "CREATE INDEX posts_account_id ON posts(account_id)",
+)
+
+_Tables = dict[str, tuple[list[tuple[object, ...]], list[tuple[object, ...]]]]
+
+
+def prepare_schema(db: sqlite3.Connection) -> None:
+    """Create or upgrade the tables, all or nothing; a database of another kind is an error and stays unchanged."""
+    with db:
+        # One transaction for all reads: otherwise an upgrade by another process could be seen half done.
+        db.execute("BEGIN")
+        if not _missing_statements(db):
+            return
+    with db:
+        # Python opens no transaction for CREATE and ALTER by itself.
+        db.execute("BEGIN IMMEDIATE")
+        # Read again under the lock: another process may have done the upgrade in the meantime.
+        for statement in _missing_statements(db):
+            db.execute(statement)
+
+
+def _missing_statements(db: sqlite3.Connection) -> tuple[str, ...]:
+    tables = _tables(db)
+    if not tables:
+        return _LEGACY_STATEMENTS + _UPGRADE_STATEMENTS
+    if tables == _tables_after(_LEGACY_STATEMENTS + _UPGRADE_STATEMENTS):
+        return ()
+    if tables == _tables_after(_LEGACY_STATEMENTS):
+        return _UPGRADE_STATEMENTS
+    raise AppError("The database has an unknown schema; select a new DB_PATH.")
+
+
+def _tables_after(statements: tuple[str, ...]) -> _Tables:
+    with closing(sqlite3.connect(":memory:")) as db:
+        for statement in statements:
+            db.execute(statement)
+        return _tables(db)
+
+
+def _tables(db: sqlite3.Connection) -> _Tables:
+    """The columns and foreign keys of every table."""
+    names = db.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite!_%' ESCAPE '!'")
+    return {
+        name: (
+            db.execute("SELECT * FROM pragma_table_info(?)", (name,)).fetchall(),
+            db.execute("SELECT * FROM pragma_foreign_key_list(?)", (name,)).fetchall(),
+        )
+        for (name,) in names.fetchall()
+    }

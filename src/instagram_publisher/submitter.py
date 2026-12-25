@@ -7,14 +7,14 @@ from pathlib import Path
 from statistics_api_supplier import ApiSubmitError, StatisticsApiClient, SupplierConfig, fetched_at_now
 
 from instagram_publisher.constants import SUBMIT_DAYS, SUPPLIER_TYPE
-from instagram_publisher.errors import SubmitError
+from instagram_publisher.errors import AppError, SubmitError
 from instagram_publisher.models import InstagramRun, RunDay, RunPost
 from instagram_publisher.store import PostStore
 
 
-def build_run(store: PostStore, account: str, fetched_at: str) -> InstagramRun:
+def build_run(store: PostStore, account_id: str, fetched_at: str) -> InstagramRun:
     """Collect the last SUBMIT_DAYS UTC days, without any reply text; never-synced posts are left out."""
-    stats = store.stats(account)
+    stats = store.stats(account_id)
     if not stats:
         return InstagramRun(fetched_at, [], [])
     today = datetime.fromisoformat(fetched_at).astimezone(UTC).date()
@@ -36,22 +36,27 @@ def build_run(store: PostStore, account: str, fetched_at: str) -> InstagramRun:
     ]
     # Zeros are sent too: a withdrawn like must be able to lower a day that is already stored.
     first_day = max(window_start, datetime.fromtimestamp(stats[0].post.posted_at, UTC).date())
-    counts = {day.date: day for day in store.daily_counts(account, window_start.isoformat())}
+    counts = {day.date: day for day in store.daily_counts(account_id, window_start.isoformat())}
     dates = [(first_day + timedelta(days=offset)).isoformat() for offset in range((today - first_day).days + 1)]
     return InstagramRun(fetched_at, posts, [counts.get(date, RunDay(date, 0, 0, 0)) for date in dates])
 
 
 class Submitter:
-    def __init__(self, config: SupplierConfig, store: PostStore, account: str) -> None:
+    def __init__(self, config: SupplierConfig, store: PostStore, username: str) -> None:
         self._client = StatisticsApiClient(config, SUPPLIER_TYPE)
         self._store = store
-        self._account = account
+        self._username = username
 
     def submit(self) -> InstagramRun:
         """Send one run, without a retry, and return it."""
-        run = build_run(self._store, self._account, fetched_at_now())
         try:
+            # Looked up here and not before: listen creates the submitter before its first login.
+            account = self._store.history.resolve(self._username)
+            fetched_at = fetched_at_now()
+            run = (
+                build_run(self._store, account.account_id, fetched_at) if account else InstagramRun(fetched_at, [], [])
+            )
             self._client.submit_run(run.to_json())
-        except (ApiSubmitError, OSError, HTTPException) as error:
+        except (AppError, ApiSubmitError, OSError, HTTPException) as error:
             raise SubmitError(f"Nothing submitted: {error}") from error
         return run

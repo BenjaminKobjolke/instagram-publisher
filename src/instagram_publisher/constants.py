@@ -44,6 +44,10 @@ MAX_WAIT_SECONDS = 1
 REQUEST_DELAY_RANGE = [1, 3]
 AIOGRAPI_LOGGERS = ("aiograpi", "private_request", "public_request", "graphql_request")
 
+# Named in messages that tell the user what to run.
+LOGIN_COMMAND = "start.bat login"
+LINK_COMMAND = "start.bat link-history --from OLD_NAME"
+
 ENV_DB_PATH = "DB_PATH"
 ENV_IG_USERNAME = "IG_USERNAME"
 ENV_IG_PASSWORD = "IG_PASSWORD"

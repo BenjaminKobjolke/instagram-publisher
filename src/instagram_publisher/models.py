@@ -49,6 +49,35 @@ class PostKind(StrEnum):
                 assert_never(unexpected)
 
 
+def normalize_username(name: str) -> str:
+    """The form in which two spellings of the same Instagram name are equal."""
+    return name.strip().casefold()
+
+
+@dataclass(frozen=True)
+class AccountIdentity:
+    account_id: str  # Instagram's permanent number, in decimal; the name can change
+    username: str
+
+
+@dataclass(frozen=True)
+class NameGroup:
+    """Posts that were stored under the same name and have the same account number."""
+
+    name: str
+    account_id: str | None
+    posts: int
+
+
+@dataclass(frozen=True)
+class HistoryLink:
+    """What linking old posts to an account changes."""
+
+    target: AccountIdentity
+    names: tuple[str, ...]  # as stored; their spelling can differ
+    posts: int  # without those that already belong to the account
+
+
 @dataclass(frozen=True)
 class SelectedFile:
     path: Path
@@ -69,12 +98,15 @@ class Upload:
 
 @dataclass(frozen=True)
 class Post:
+    """One row of the posts table; the field names are its columns."""
+
     media_id: str
-    account: str
+    account: str  # the name at the time of the post
     kind: PostKind
     file_path: str
     sha256: str
     posted_at: int
+    account_id: str | None  # None only for old posts: nobody has confirmed yet whose they are
 
 
 @dataclass(frozen=True)

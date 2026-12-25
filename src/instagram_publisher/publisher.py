@@ -4,11 +4,13 @@ import hashlib
 import tempfile
 import threading
 import time
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 
 from instagram_publisher.app_logger import AppLogger
+from instagram_publisher.confirmed_login import log_in
 from instagram_publisher.constants import (
     CAPTION_SUFFIX,
     IGNORED_FILES,
@@ -19,7 +21,7 @@ from instagram_publisher.constants import (
 )
 from instagram_publisher.errors import InstagramError, PublishError
 from instagram_publisher.instagram_client import InstagramClient
-from instagram_publisher.models import Post, PostKind, SelectedFile, Upload, is_video
+from instagram_publisher.models import AccountIdentity, Post, PostKind, SelectedFile, Upload, is_video
 from instagram_publisher.settings import Settings
 from instagram_publisher.store import PostStore
 from instagram_publisher.video_tools import is_available, make_thumbnail, shrink_video, video_duration
@@ -126,7 +128,12 @@ class Publisher:
         self._settings = settings
 
     def select(self, source: Path, kind: PostKind, caption: str = "") -> list[SelectedFile]:
-        """List the file, or the files of the folder in posting order, and mark those that are already online.
+        """List the files like read_files and mark those that are already online, without contacting Instagram."""
+        account = self._store.history.resolve(self._settings.username)
+        return self._mark_posted(self.read_files(source, kind, caption), account)
+
+    def read_files(self, source: Path, kind: PostKind, caption: str = "") -> list[SelectedFile]:
+        """List the file, or the files of the folder in posting order; none is marked as already online.
 
         One file that cannot be posted rejects the whole folder, so that a run does not stop halfway.
         A text file next to a feed post's file replaces the given caption; stories have none.
@@ -141,25 +148,39 @@ class Publisher:
             raise PublishError(f"No {', '.join(MEDIA_MIMETYPES)} files in {source}")
         captions = _validate_files(paths, kind, caption)
 
-        live_posts = self._store.live_posts(self._settings.username, int(time.time()))
-        seen = {post.sha256 for post in live_posts if post.kind is kind}
-        selection = []
+        files = []
         for path in paths:
             with path.open("rb") as content:
                 sha256 = hashlib.file_digest(content, "sha256").hexdigest()
             # Images above the limit were rejected, so only videos can be too large here.
             needs_shrinking = path.stat().st_size > MAX_FILE_BYTES
-            selection.append(SelectedFile(path, sha256, kind, captions[path], sha256 in seen, needs_shrinking))
-            seen.add(sha256)
-        return selection
+            files.append(SelectedFile(path, sha256, kind, captions[path], False, needs_shrinking))
+        return files
 
-    def publish(self, selection: Iterable[SelectedFile]) -> Iterator[Post]:
+    def _mark_posted(self, files: Iterable[SelectedFile], account: AccountIdentity | None) -> list[SelectedFile]:
+        """Mark the files that are online on the account or come twice; the earlier marks do not count."""
+        live_posts = self._store.live_posts(account.account_id, int(time.time())) if account else []
+        seen = {(post.kind, post.sha256) for post in live_posts}
+        marked = []
+        for file in files:
+            key = (file.kind, file.sha256)
+            marked.append(replace(file, already_posted=key in seen))
+            seen.add(key)
+        return marked
+
+    def publish(
+        self, selection: Iterable[SelectedFile], report: Callable[[Sequence[SelectedFile]], None] | None = None
+    ) -> Iterator[Post]:
         """Post each new file and yield it once recorded; stop at the first failure to keep the order.
 
+        Which files are new is decided after the login, for the confirmed account; report gets the result.
         Videos are shrunk and get their thumbnail before the first post, so that a failed conversion posts nothing.
         """
-        self._client.login()
-        files = [file for file in selection if not file.already_posted]
+        account = log_in(self._client, self._store)
+        marked = self._mark_posted(selection, account)
+        if report:
+            report(marked)
+        files = [file for file in marked if not file.already_posted]
         with tempfile.TemporaryDirectory() as folder:
             uploads = [_prepare_upload(file, Path(folder)) for file in files]
             for file, upload in zip(files, uploads, strict=True):
@@ -172,6 +193,7 @@ class Publisher:
                         "so check Instagram before you run publish again."
                     ) from error
                 file_path = str(file.path.resolve())
-                post = Post(media_id, self._settings.username, file.kind, file_path, file.sha256, int(time.time()))
+                now = int(time.time())
+                post = Post(media_id, account.username, file.kind, file_path, file.sha256, now, account.account_id)
                 self._store.add_post(post)
                 yield post

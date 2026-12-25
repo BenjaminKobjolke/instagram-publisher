@@ -5,8 +5,9 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 
 from instagram_publisher.app_logger import AppLogger
+from instagram_publisher.confirmed_login import log_in
 from instagram_publisher.constants import MAX_WAIT_SECONDS, POLL_SECONDS, SUBMIT_SECONDS
-from instagram_publisher.errors import InstagramError, SubmitError
+from instagram_publisher.errors import AppError, InstagramError, SubmitError
 from instagram_publisher.instagram_client import InstagramClient
 from instagram_publisher.models import Post, PostKind, SyncResult, Totals
 from instagram_publisher.settings import Settings
@@ -25,10 +26,10 @@ class Collector:
 
     def sync(self) -> SyncResult:
         """Read all live media once; one failing story or post does not stop the others."""
-        self._client.login()
+        account = log_in(self._client, self._store)
         now = int(time.time())
         day = datetime.fromtimestamp(now, UTC).date().isoformat()
-        live = self._store.live_posts(self._settings.username, now)
+        live = self._store.live_posts(account.account_id, now)
         synced = self._sync_stories([post for post in live if post.kind is PostKind.STORY], day)
         synced += self._sync_posts([post for post in live if post.kind is PostKind.POST], day)
         return SyncResult(synced, len(live) - synced)
@@ -43,7 +44,8 @@ class Collector:
             try:
                 result = self.sync()
                 AppLogger.info("Media updated", synced=result.synced, failed=result.failed)
-            except InstagramError as error:
+            # Not only InstagramError: posts that are not linked yet can be linked while this waits.
+            except AppError as error:
                 AppLogger.warning(f"Not synced, next attempt in {POLL_SECONDS // 60} minutes", error=error)
             for _ in range(POLL_SECONDS // MAX_WAIT_SECONDS):
                 if self._submitter and time.monotonic() >= next_submit:

@@ -2,6 +2,7 @@
 
 import asyncio
 import io
+import re
 from collections import Counter
 from collections.abc import Awaitable, Callable, Coroutine
 from contextlib import redirect_stdout
@@ -32,12 +33,23 @@ from instagram_publisher.constants import (
     ENV_SESSION_PATH,
     FEED_PAGE_SIZE,
     INBOX_THREADS,
+    LOGIN_COMMAND,
     MEDIA_TYPE_VIDEO,
     REEL_SHARE_ITEM,
     REQUEST_DELAY_RANGE,
 )
 from instagram_publisher.errors import InstagramError
-from instagram_publisher.models import PostKind, Reply, StoryCounts, Totals, Upload, is_video, parse_story_reply
+from instagram_publisher.models import (
+    AccountIdentity,
+    PostKind,
+    Reply,
+    StoryCounts,
+    Totals,
+    Upload,
+    is_video,
+    normalize_username,
+    parse_story_reply,
+)
 from instagram_publisher.settings import Settings
 
 Answer = TypeVar("Answer")
@@ -45,12 +57,12 @@ AskCode = Callable[[str], str]
 
 MAX_ERROR_CHARS = 300
 CHALLENGE_MESSAGE = (
-    "Instagram asks for a confirmation. Run `start.bat login`; "
+    f"Instagram asks for a confirmation. Run `{LOGIN_COMMAND}`; "
     "if it asks again, confirm the login in the Instagram app first."
 )
 # The first matching row wins; every other error is described by its type and text.
 ERROR_MESSAGES: tuple[tuple[tuple[type[Exception], ...], str], ...] = (
-    ((TwoFactorRequired,), "A two-factor code is needed. Run `start.bat login --code <code>`"),
+    ((TwoFactorRequired,), f"A two-factor code is needed. Run `{LOGIN_COMMAND} --code <code>`"),
     ((ChallengeRequired,), CHALLENGE_MESSAGE),
     ((BadPassword,), f"{ENV_IG_PASSWORD} is wrong"),
     (
@@ -105,8 +117,8 @@ class InstagramClient:
     def __init__(self, settings: Settings, api: Client | None = None) -> None:
         self._settings = settings
         self._api = api or Client(delay_range=REQUEST_DELAY_RANGE)
-        # The verified name of the account; empty until a login succeeds.
-        self._account_name = ""
+        # None until a login succeeds.
+        self._account: AccountIdentity | None = None
 
     def __enter__(self) -> "InstagramClient":
         self._runner = asyncio.Runner()
@@ -119,15 +131,22 @@ class InstagramClient:
 
     def login(self, code: str = "", ask_code: AskCode | None = None) -> str:
         """Log in, reusing the saved session, and return the name of the account. Without ask_code nothing prompts."""
-        if not self._account_name:
+        if self._account is None:
             self._load_session()
             # aiograpi's own handlers call input().
             self._api.challenge_code_handler = _challenge_code_handler(ask_code)
             self._api.change_password_handler = _refuse_password_change
-            account_name = self._run(self._authenticate(code))
+            account = self._run(self._authenticate(code))
             self._api.dump_settings(self._settings.session_path)
-            self._account_name = account_name
-        return self._account_name
+            self._account = account
+        return self.verified_account.username
+
+    @property
+    def verified_account(self) -> AccountIdentity:
+        """The account that the last successful login confirmed."""
+        if self._account is None:
+            raise InstagramError("Not logged in to Instagram")
+        return self._account
 
     def post(self, upload: Upload) -> str:
         """Upload one file and return its media id."""
@@ -190,8 +209,8 @@ class InstagramClient:
             raise InstagramError(f"The session file {path} is damaged. Delete it and log in again") from None
         AppLogger.debug("Session file loaded", path=path)
 
-    async def _authenticate(self, code: str) -> str:
-        """Reuse the loaded session or log in, and return the verified name of the account."""
+    async def _authenticate(self, code: str) -> AccountIdentity:
+        """Reuse the loaded session or log in, and return the verified account."""
         username, password = self._settings.username.strip(), self._settings.password
         expired = False
         if self._api.user_id:
@@ -199,32 +218,32 @@ class InstagramClient:
             # The challenge flow reads both values.
             self._api.username, self._api.password = username, password
             try:
-                return await self._verified_name()
+                return await self._verify_account()
             except LoginRequired:
                 expired = True
         if not await self._api.login(username, password, relogin=expired, verification_code=code):
             raise InstagramError("Instagram did not accept the login")
-        return await self._verified_name()
+        return await self._verify_account()
 
-    async def _verified_name(self) -> str:
+    async def _verify_account(self) -> AccountIdentity:
         """Ask Instagram whose account is signed in; any other than the configured one is an error."""
         try:
             account: Account = await self._api.account_info()
         except (KeyError, TypeError):
             # aiograpi reads the answer without checking its shape.
-            name = ""
+            account_id = name = ""
         else:
-            name = account.username.strip()
-        if not name:
+            account_id, name = account.pk, account.username.strip()
+        if not name or not re.fullmatch(r"[1-9][0-9]*", account_id):
             raise InstagramError("Instagram did not say which account is signed in. Try again later")
         configured = self._settings.username.strip()
-        if name.casefold() != configured.casefold():
+        if normalize_username(name) != normalize_username(configured):
             raise InstagramError(
                 f"Instagram is signed in as '{name}', but {ENV_IG_USERNAME} is '{configured}'. "
                 f"Correct {ENV_IG_USERNAME}, or set {ENV_SESSION_PATH} to another file for another account. "
                 f"Session file: {self._settings.session_path}"
             )
-        return name
+        return AccountIdentity(account_id, name)
 
     def _run(self, operation: Coroutine[Any, Any, Answer]) -> Answer:
         """Run one aiograpi coroutine; the only place that catches aiograpi's exceptions."""
@@ -233,6 +252,6 @@ class InstagramClient:
         # RuntimeError: aiograpi raises it for a video it cannot read.
         except (ClientError, HTTPError, ValidationError, OSError, RuntimeError) as error:
             if isinstance(error, LoginRequired):
-                self._account_name = ""
+                self._account = None
             # "from None": a traceback of the cause would show response bodies.
             raise InstagramError(_describe(error)) from None
