@@ -1,0 +1,3 @@
+[submodule "contract"]
+	path = contract
+	url = https://xida.me:3030/Intern/statistics-contract.git
