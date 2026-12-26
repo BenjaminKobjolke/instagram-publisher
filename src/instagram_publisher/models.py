@@ -151,11 +151,12 @@ class SavedPost:
 
 @dataclass(frozen=True)
 class DownloadResult:
-    """The number of saved posts downloaded, already present, or failed."""
+    """The selected collection folder and its download totals for this run."""
 
+    collection: str
     downloaded: int
-    skipped: int
     failed: int
+    limit_reached: bool
 
 
 @dataclass(frozen=True)

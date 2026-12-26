@@ -1,6 +1,8 @@
 """Fixed values shared by the local Instagram tools."""
 
 CAPTION_SUFFIX = ".txt"
+# Keep each collection sync to a small batch of Instagram downloads.
+COLLECTION_POSTS_PER_RUN = 5
 
 # Assumed: no real upload has confirmed the size and the two durations yet.
 # Larger videos are shrunk; larger images are rejected.

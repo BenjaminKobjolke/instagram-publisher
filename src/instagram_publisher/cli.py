@@ -123,12 +123,16 @@ def _repost(reposter: Reposter, args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
-def _sync_collections(sync: CollectionSync, parent: Path) -> int:
+def _sync_collections(sync: CollectionSync, parent: Path, limit: int) -> int:
     def report(path: Path) -> None:
         print(f"downloaded  {path.parent.name}  {path.name}", flush=True)
 
-    result = sync.sync(parent, report)
-    print(f"{result.downloaded} posts downloaded, {result.skipped} already there, {result.failed} failed")
+    result = sync.sync(parent, limit, report)
+    if result is None:
+        print("no collections found")
+        return EXIT_OK
+    status = ", limit reached" if result.limit_reached else ""
+    print(f"{result.collection}: {result.downloaded} posts downloaded, {result.failed} failed{status}")
     return EXIT_FAILED if result.failed else EXIT_OK
 
 
@@ -169,7 +173,7 @@ def _submit(submitter: Submitter | None) -> int:
 def _run(args: argparse.Namespace, settings: Settings) -> int:
     if args.command == Command.SYNC_COLLECTIONS:
         with InstagramClient(settings) as client:
-            return _sync_collections(CollectionSync(client, CollectionClient(client)), args.path)
+            return _sync_collections(CollectionSync(client, CollectionClient(client)), args.path, args.limit)
 
     with PostStore(settings.db_path) as store:
         if args.command == Command.STATS:

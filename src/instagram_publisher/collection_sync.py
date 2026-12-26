@@ -1,5 +1,6 @@
-"""Save missing posts from each named Instagram collection to a local folder."""
+"""Save a batch of missing posts from one named Instagram collection."""
 
+import os
 import re
 from collections import Counter
 from collections.abc import Callable, Iterator
@@ -41,6 +42,13 @@ def _collection_folders(collections: list[SavedCollection]) -> Iterator[tuple[st
         yield collection_id, name
 
 
+def _folder_turn(folder: Path) -> tuple[bool, int]:
+    try:
+        return True, folder.stat().st_mtime_ns
+    except FileNotFoundError:
+        return False, 0
+
+
 def _known_codes(folder: Path) -> set[str]:
     return {
         code
@@ -79,28 +87,48 @@ class CollectionSync:
         self._client = client
         self._collections = collections
 
-    def sync(self, parent: Path, report: Callable[[Path], None]) -> DownloadResult:
-        """Download missing posts into the parent and report each saved media file."""
+    def sync(self, parent: Path, limit: int, report: Callable[[Path], None]) -> DownloadResult | None:
+        """Take one collection's turn and report each media file saved within the post limit."""
+        if limit < 1:
+            raise ValueError("The collection post limit must be at least 1")
         parent.mkdir(parents=True, exist_ok=True)
         self._client.login()
-        downloaded = skipped = failed = 0
-        for collection_id, name in _collection_folders(self._collections.collections()):
-            folder = parent / name
-            folder.mkdir(exist_ok=True)
-            known = _known_codes(folder)
-            for post in self._collections.posts(collection_id):
-                if post.code in known:
-                    skipped += 1
-                    continue
-                paths = self._download_post(post, folder)
-                if not paths:
-                    failed += 1
-                    continue
+
+        folders = (
+            (collection_id, parent / name)
+            for collection_id, name in _collection_folders(self._collections.collections())
+        )
+        selected = min(folders, key=lambda item: _folder_turn(item[1]), default=None)
+        if selected is None:
+            return None
+        collection_id, folder = selected
+        folder.mkdir(exist_ok=True)
+        # A collection that fails to list its posts still used its turn.
+        os.utime(folder)
+        posts = self._collections.posts(collection_id)
+        return self._download_missing(posts, folder, limit, report)
+
+    def _download_missing(
+        self, posts: Iterator[SavedPost], folder: Path, limit: int, report: Callable[[Path], None]
+    ) -> DownloadResult:
+        known = _known_codes(folder)
+        attempted = downloaded = failed = 0
+        for post in posts:
+            if post.code in known:
+                continue
+            if post.urls:
+                attempted += 1
+            paths = self._download_post(post, folder)
+            if paths:
                 known.add(post.code)
                 downloaded += 1
                 for path in paths:
                     report(path)
-        return DownloadResult(downloaded, skipped, failed)
+            else:
+                failed += 1
+            if attempted == limit:
+                break
+        return DownloadResult(folder.name, downloaded, failed, attempted == limit)
 
     def _download_post(self, post: SavedPost, folder: Path) -> list[Path]:
         if not post.urls:

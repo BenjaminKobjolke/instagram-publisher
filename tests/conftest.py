@@ -2,6 +2,7 @@
 
 import time
 from collections.abc import Callable, Iterator
+from datetime import date
 from pathlib import Path
 from unittest.mock import MagicMock, create_autospec, patch
 
@@ -9,6 +10,9 @@ import pytest
 from aiograpi import Client
 from publisher_library import shrink_video, video_duration
 
+from instagram_publisher.app_logger import AppLogger
+from instagram_publisher.collection_client import CollectionClient
+from instagram_publisher.collection_sync import CollectionSync
 from instagram_publisher.collector import Collector
 from instagram_publisher.constants import ENV_STATISTICS_API_KEY, ENV_STATISTICS_API_URL
 from instagram_publisher.instagram_client import InstagramClient
@@ -16,7 +20,18 @@ from instagram_publisher.models import StoryCounts
 from instagram_publisher.publisher import Publisher
 from instagram_publisher.settings import Settings
 from instagram_publisher.store import PostStore
-from tests.helpers import LEGACY_DATABASE, NOW, TEST_ACCOUNT, TEST_USER_ID, make_account, open_store, run_sql
+from tests.helpers import (
+    LEGACY_DATABASE,
+    NOW,
+    PHOTO,
+    RECIPES,
+    TEST_ACCOUNT,
+    TEST_USER_ID,
+    make_account,
+    open_store,
+    run_sql,
+    write_download,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -143,3 +158,30 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
 @pytest.fixture
 def collector(client: MagicMock, store: PostStore, settings: Settings, clock: MagicMock) -> Collector:
     return Collector(client, store, settings)
+
+
+@pytest.fixture
+def collections() -> MagicMock:
+    mock = MagicMock(spec=CollectionClient)
+    mock.collections.return_value = [RECIPES]
+    mock.posts.side_effect = lambda _: iter([PHOTO])
+    mock.download.side_effect = write_download
+    return mock
+
+
+@pytest.fixture
+def sync(client: MagicMock, collections: MagicMock) -> CollectionSync:
+    return CollectionSync(client, collections)
+
+
+@pytest.fixture
+def local_date() -> Iterator[MagicMock]:
+    with patch("instagram_publisher.collection_sync.date", autospec=True) as mock:
+        mock.today.return_value = date(2026, 12, 26)
+        yield mock
+
+
+@pytest.fixture
+def warning() -> Iterator[MagicMock]:
+    with patch.object(AppLogger, "warning", autospec=True) as mock:
+        yield mock

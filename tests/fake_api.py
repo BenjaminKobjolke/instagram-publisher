@@ -12,8 +12,11 @@ from pydantic import HttpUrl
 from instagram_publisher.constants import MEDIA_TYPE_VIDEO
 from tests.helpers import OTHER_USER_ID, TEST_USER_ID, make_account, make_media, make_thread, story_reply
 
-_RECIPE_COLLECTION_ID = "10"
 _SAVED_POST_CODE = "DhHpkwuNMXD"
+_SAVED_COLLECTIONS = {
+    "10": ("Recipes", [(_SAVED_POST_CODE, "recipe", "A saved recipe"), ("DabcdefghiJ", "dessert", "")]),
+    "20": ("Travel", [("Dsecond1234", "travel", "")]),
+}
 
 
 class FakeApi:
@@ -29,6 +32,7 @@ class FakeApi:
         self.uploads: list[tuple[str, str, str]] = []
         self.shares: list[tuple[str, str]] = []
         self.downloads: list[str] = []
+        self.collection_pages: list[tuple[str, str]] = []
         self.loaded_sessions = 0
         self._media_ids = count(1)
 
@@ -97,24 +101,28 @@ class FakeApi:
         return {
             "items": [
                 {
-                    "collection_id": _RECIPE_COLLECTION_ID,
-                    "collection_name": "Recipes",
+                    "collection_id": collection_id,
+                    "collection_name": name,
                     "collection_type": "MEDIA",
-                    "collection_media_count": 1,
+                    "collection_media_count": len(posts),
                 }
+                for collection_id, (name, posts) in _SAVED_COLLECTIONS.items()
             ]
         }
 
     async def collection_medias_v1_chunk(self, collection_pk: str, max_id: str = "") -> tuple[list[Media], str]:
-        assert collection_pk == _RECIPE_COLLECTION_ID
-        assert max_id == ""
+        self.collection_pages.append((collection_pk, max_id))
+        _, posts = _SAVED_COLLECTIONS[collection_pk]
+        index = int(max_id) if max_id else 0
+        code, name, caption = posts[index]
         media = make_media(
-            code=_SAVED_POST_CODE,
+            code=code,
             media_type=MEDIA_TYPE_VIDEO,
-            video_url=HttpUrl("https://example.test/recipe.mp4"),
-            caption_text="A saved recipe",
+            video_url=HttpUrl(f"https://example.test/{name}.mp4"),
+            caption_text=caption,
         )
-        return [media], ""
+        cursor = str(index + 1) if index + 1 < len(posts) else ""
+        return [media], cursor
 
     async def video_download_by_url(self, url: str, filename: str, folder: Path) -> Path:
         path = folder / f"{filename}{Path(urlsplit(url).path).suffix}"

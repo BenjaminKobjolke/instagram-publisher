@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from enum import StrEnum
 from pathlib import Path
 
-from instagram_publisher.constants import ENV_IG_USERNAME, POLL_SECONDS
+from instagram_publisher.constants import COLLECTION_POSTS_PER_RUN, ENV_IG_USERNAME, POLL_SECONDS
 from instagram_publisher.models import PostKind, RepostKind
 
 
@@ -19,6 +19,13 @@ class Command(StrEnum):
     SYNC = "sync"
     LISTEN = "listen"
     SUBMIT = "submit"
+
+
+def _positive_int(value: str) -> int:
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError("must be a whole number of at least 1")
+    return number
 
 
 def create_argument_parser() -> argparse.ArgumentParser:
@@ -77,9 +84,18 @@ def create_argument_parser() -> argparse.ArgumentParser:
     )
     repost.add_argument("--again", action="store_true", help="share it even if this tool already did")
     sync_collections = commands.add_parser(
-        Command.SYNC_COLLECTIONS, help="download missing media and captions from named saved collections"
+        Command.SYNC_COLLECTIONS,
+        help="download missing posts from one saved collection per run",
+        description="Download missing media and captions from one saved collection per run.",
     )
     sync_collections.add_argument("path", type=Path, help="parent folder for the collection folders")
+    sync_collections.add_argument(
+        "--limit",
+        type=_positive_int,
+        default=COLLECTION_POSTS_PER_RUN,
+        metavar="N",
+        help=f"maximum number of posts to attempt (default: {COLLECTION_POSTS_PER_RUN})",
+    )
     commands.add_parser(
         Command.SYNC, help="read the views, likes and replies of live stories and posts once; submit them if configured"
     )

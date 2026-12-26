@@ -14,7 +14,7 @@ Not everything here has been seen with a real account yet, see [Not yet confirme
 | `link-history --from OLD_NAME` | Once | Nothing | Nothing; with `--apply` the account number in `posts` |
 | `publish <path>` | Until all files are posted | A login, then one upload per file | Session file, `accounts`, `posts` |
 | `repost <link or file>` | Once | A login, then the details of the post and one share | Session file, `accounts`, `reposts` |
-| `sync-collections <path>` | Once | A login, then named collections, their posts and missing media | Session file, collection folders with photos, videos and captions |
+| `sync-collections <path> [--limit N]` | One collection per run | A login, then the collection list, the selected collection's posts and missing media | Session file, collection folder with photos, videos and captions |
 | `sync` | Once, then submits once if configured | A login, then viewers and chats for stories, the newest own posts for feed posts | Session file, `accounts`, `replies`, `totals` |
 | `listen` | Until Ctrl-C, submits every hour if configured | The same as `sync`, every 15 minutes | The same as `sync` |
 | `stats` | Once | Nothing, reads the database only | Nothing |
@@ -125,30 +125,42 @@ uses the account that last confirmed the name in `IG_USERNAME`.
 
 ## Downloading saved collections
 
-Run `start.bat sync-collections "D:\path\to\saved collections"` to save the signed-in account's named collections.
-The command creates the parent folder if needed and puts each collection in its own folder. It replaces characters
-Windows forbids with underscores, removes trailing dots and spaces, and prefixes reserved or empty names with an
-underscore. If names match after those changes and ignoring case, the command adds the collection ID in brackets.
-A renamed collection goes into a folder with its new name, and the old folder remains.
+Run `start.bat sync-collections "D:\path\to\saved collections"` to save missing posts from one named collection.
+Each run reads the signed-in account's collection list. Collections without a local folder go first, in Instagram's
+order. Among collections with folders, the oldest folder modification date goes first. The command creates the
+selected folder if needed and updates its date before reading any posts, so a failed listing still takes its turn.
+
+The command replaces characters Windows forbids with underscores, removes trailing dots and spaces, and prefixes
+reserved or empty names with an underscore. If names match after those changes and ignoring case, the command adds
+the collection ID in brackets. A renamed collection goes into a folder with its new name, and the old folder remains.
 
 A file name starts with the local download date in `YYYYMMDD` format and ends with the post code in brackets, as in
 `20261226_jamesclear [DhHpkwuNMXD].mp4`. Album files are numbered from `01`. A post with a caption gets one UTF-8
 `.txt` file beside its first media file. Use a downloaded file with `repost` to share the original post, or use its
 caption file with `publish --as post`.
 
-A later run checks each folder for files with the same bracketed post code, ignoring the date and author in the
-file name. Any matching media file counts as the post being present. If you remove all its media files, the next run
-downloads the post again even if its caption is still there. A post saved in two collections goes into both folders.
+A later turn checks that collection's folder for files with the same bracketed post code, ignoring the date and
+author in the file name. Any matching media file counts as the post being present. If you remove all its media files,
+the post can be downloaded again even if its caption is still there. A post saved in two collections goes into both
+folders.
+
+Each run attempts up to five missing posts. To change the limit, use a whole number of at least 1, for example
+`start.bat sync-collections "D:\path\to\saved collections" --limit 20`. An album counts as one attempt, and failed
+downloads use up an attempt. A post with no media links is reported as failed without using an attempt.
+The command reads the selected collection page by page, skipping posts it already has. It stops at the limit
+without requesting another page. If nothing is missing, it reads every page of the selected collection.
 
 The command prints one line per saved photo or video, such as
-`downloaded  Recipes  20261226_jamesclear [DhHpkwuNMXD].mp4`, followed by totals such as
-`12 posts downloaded, 340 already there, 1 failed`. A download failure logs a warning and the command keeps going.
-An error reading a collection or post list stops the run. The exit code is 0 for success, 1 for either kind of
-failure, 2 if the path argument is missing, and 130 if you interrupt the run.
+`downloaded  Recipes  20261226_jamesclear [DhHpkwuNMXD].mp4`. It then prints a summary such as
+`Recipes: 5 posts downloaded, 0 failed, limit reached` or `Recipes: 2 posts downloaded, 0 failed`.
+When the account has no collections, it prints `no collections found` and exits successfully.
+A failed download logs a warning. A list error stops the run. The exit code is 0 for success, 1 for a failed post
+or list error, 2 for a missing path argument or invalid limit, and 130 if you interrupt the run.
 
-The first run can make many requests, and Instagram may flag the account as automated. Start it yourself when
-you are ready. Press Ctrl-C to interrupt it safely. The command stages each post while downloading its media,
-so you can rerun it with the same folder to resume and skip completed posts.
+A collection with 300 missing posts needs at least 60 turns at the default limit. You can use a scheduler to repeat
+the command with the same destination. A high `--limit` or very frequent runs can make enough requests that
+Instagram flags the account as automated. Press Ctrl-C to interrupt a run. The command stages each post while
+downloading its media, so completed posts are available when the collection gets its next turn.
 
 ## Captions
 

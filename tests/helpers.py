@@ -7,7 +7,7 @@ from pathlib import Path
 
 from aiograpi.types import Account, DirectMessage, DirectThread, Media, UserShort
 
-from instagram_publisher.models import AccountIdentity, Post, PostKind, Totals
+from instagram_publisher.models import AccountIdentity, Post, PostKind, SavedCollection, SavedPost, Totals
 from instagram_publisher.store import PostStore
 
 NOW = 1_800_000_000
@@ -15,6 +15,15 @@ TEST_USER_ID = 7
 OTHER_USER_ID = 9
 TEST_ACCOUNT = AccountIdentity(str(TEST_USER_ID), "test_user")
 OTHER_ACCOUNT = AccountIdentity(str(OTHER_USER_ID), "other_user")
+
+# Saved collections and their posts, as CollectionClient returns them.
+RECIPES = SavedCollection("10", "Recipes")
+TRAVEL = SavedCollection("20", "Travel")
+PHOTO_URL = "https://example.test/photo.jpg"
+VIDEO_URL = "https://example.test/video.mp4"
+PHOTO = SavedPost("DabcdefghiJ", "jamesclear", "Crème brûlée", (PHOTO_URL,))
+ALBUM = SavedPost("B-fKL9q_eab", "some.user", "Album caption", (PHOTO_URL, VIDEO_URL))
+VIDEO = SavedPost("Dsecond1234", "some.user", "", (VIDEO_URL,))
 
 # The tables of a database from before posts had an account number, as that version created them.
 LEGACY_POSTS = """
@@ -137,3 +146,9 @@ def make_thread(*messages: dict[str, object]) -> DirectThread:
 
 def story_reply(**fields: object) -> dict[str, object]:
     return {"type": "reply", "text": "private words", "media": {"pk": 123}} | fields
+
+
+def write_download(url: str, name: str, folder: Path) -> Path:
+    path = folder / f"{name}{Path(url).suffix}"
+    path.write_text(url, encoding="utf-8")
+    return path
