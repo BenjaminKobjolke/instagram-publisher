@@ -52,17 +52,23 @@ The API accepts 60 submissions per hour per network address, shared with all oth
 | Field | Content |
 |---|---|
 | `fetched_at` | Time of the run, UTC |
-| `posts` | `media_id`, `kind` (`story` or `post`), `file_name`, `file_path`, `posted_at`, `views`, `likes`, `replies` |
+| `posts` | `media_id`, `kind` (`story`, `post` or `repost`), `file_name`, `file_path`, `posted_at`, `views`, `likes`, `replies` |
 | `daily` | `date`, `views`, `likes`, `replies` |
 
 - A run covers the last 30 UTC days, today included, and only the account in `IG_USERNAME`. Posts from before a rename are
   included. Neither the name nor the number of the account is sent.
 - `posts` holds the posts published in these days, with their latest totals. A post that was never synced is left out.
+- `posts` also holds the reposts of these days, without a sync. They only show what was shared and when: `file_name` is
+  the short code, `file_path` the link of the original, `views` is null, and `likes` and `replies` are 0, which means not
+  measured. They do not count in `daily`. After `repost --again` only the latest time is sent.
+- The `media_id` of a repost is `repost:<short code>`, because the tool does not store Instagram's number of it. Do not
+  change this format: the API would store every repost a second time.
+- Posts shared with `repost --as story` are not sent.
 - `views` is null for photos in the feed, because Instagram provides none. In `daily` they count as 0 views.
 - `daily` holds what was gained on each day over all posts. A figure counts on the UTC day this tool first saw it, which
   can be later than the day it happened when neither `sync` nor `listen` was running.
 - Days without gains are sent as zeros, from the first post on. This lets a withdrawn like lower a day that was already
-  sent.
+  sent. With reposts only, `daily` is empty.
 - A gain is what exceeds the highest value of any earlier day, for each post and for views, likes and replies
   separately. Totals of 100, 0, 100 and 105 give gains of 100, 0, 0 and 5. A like that is withdrawn and given again on a
   later day does not count again. For the limits of this rule, see
@@ -83,7 +89,7 @@ The API accepts 60 submissions per hour per network address, shared with all oth
 | `Statistics API rejected the run (401)` | The key is wrong. Create a new one with `tools\rotate_supplier_key.bat <supplier id>` in `statistics-api` |
 | `Statistics API rejected the run (403)` | The key belongs to another supplier type |
 | `Statistics API rejected the run (404)` | The URL is wrong, or this statistics-api does not have the Instagram endpoints yet |
-| `Statistics API rejected the run (422)` | Tool and API disagree on the format. The message names the fields |
+| `Statistics API rejected the run (422)` | Tool and API disagree on the format. The message names the fields. `Must be one of: post, story` means that this statistics-api does not know reposts yet: update it |
 | `Statistics API rejected the run (429)` | Too many submissions in this hour. The next run sends the data |
 | `Statistics API rejected the run (500)` or `(503)` | A failure in the API. The next run sends the data |
 | `Statistics API unreachable` | The URL is wrong or the server is down |
@@ -104,6 +110,6 @@ git submodule update --remote contract
 ## Code
 
 In `src/instagram_publisher/`: `submitter.py` (builds and sends the run), `collector.py` (hourly submit), `cli.py`
-(`submit` and the submit after `sync`), `store.py` (`stats`, `daily_counts`), `account_history.py` (which account a
-name belongs to), `models.py` (`InstagramRun`), `settings.py` (settings). Sending itself is in
+(`submit` and the submit after `sync`), `store.py` (`stats`, `daily_counts`, `reposts`),
+`account_history.py` (which account a name belongs to), `models.py` (`InstagramRun`), `settings.py` (settings). Sending itself is in
 `statistics-api-supplier-library`.

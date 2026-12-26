@@ -1,9 +1,9 @@
 # Instagram Publisher
 
 Command line tool that posts images and videos to Instagram, as stories or to the feed, and records their views, likes
-and replies in a local SQLite file. It can also share existing posts of any account, and submit the recorded numbers to
-statistics-api, which feeds the statistics dashboard. The sibling tool for WhatsApp status is
-[WhatsApp Publisher](https://github.com/BenjaminKobjolke/whatsapp-publisher).
+and replies in a local SQLite file. It can also share existing posts, download photos, videos and captions from your
+saved collections, and submit the recorded numbers to statistics-api, which feeds the statistics dashboard.
+The sibling tool for WhatsApp status is [WhatsApp Publisher](https://github.com/BenjaminKobjolke/whatsapp-publisher).
 
 > [!WARNING]
 > This tool uses Instagram's private API through [aiograpi](https://pypi.org/project/aiograpi/), which Instagram's
@@ -28,7 +28,7 @@ Python packages: `aiograpi`, `pydantic`, `python-dotenv`.
 
    | Variable | Meaning |
    |---|---|
-   | `DB_PATH` | SQLite file for posts and statistics. Every command creates it when it is missing. |
+   | `DB_PATH` | SQLite file for posts and statistics. Commands that use it create it when it is missing. |
    | `IG_USERNAME` | Your current Instagram user name, not the email address or phone number |
    | `IG_PASSWORD` | Your Instagram password. Put one with special characters such as `$` or `#` in single quotes. |
    | `SESSION_PATH` | File that keeps the login session. **It is a login secret like the password: never share or commit it.** Each account needs its own file. |
@@ -43,8 +43,8 @@ Python packages: `aiograpi`, `pydantic`, `python-dotenv`.
 3. Run `start.bat login`. With two-factor authentication, run `start.bat login --code <code>`.
 
 **Another account:** change `IG_USERNAME`, `IG_PASSWORD` and `SESSION_PATH`. If the saved session belongs to another
-account than `IG_USERNAME`, `login`, `publish`, `repost` and `sync` stop with an error that names the session file and
-leave it unchanged. `listen` logs that error every round and reads nothing.
+account than `IG_USERNAME`, `login`, `publish`, `repost`, `sync-collections` and `sync` stop with an error that names
+the session file and leave it unchanged. `listen` logs that error every round and reads nothing.
 
 **Renamed account:** update `IG_USERNAME` and run `start.bat login` once. Keep `SESSION_PATH`, the saved session stays
 valid. Earlier posts stay with the account, because the tool stores Instagram's permanent account number with each post.
@@ -64,6 +64,7 @@ start.bat repost "https://www.instagram.com/reel/DhHpkwuNMXD/" --dry-run
 start.bat repost "https://www.instagram.com/reel/DhHpkwuNMXD/"
 start.bat repost "https://www.instagram.com/reel/DhHpkwuNMXD/" --as story
 start.bat repost "D:\path\to\media\Video by jamesclear [DhHpkwuNMXD].mp4"
+start.bat sync-collections "D:\path\to\saved collections"
 start.bat sync
 start.bat listen
 start.bat stats
@@ -75,11 +76,12 @@ start.bat submit
 | `login` | Logs in, saves the session and the account number, and prints `logged in as <name>`. `--code <code>` passes a two-factor code. If Instagram sends a code by SMS or email, the command asks for it. No other command ever prompts. |
 | `link-history --from OLD_NAME` | Shows which old posts would be linked to the account in `IG_USERNAME`. `--apply` links them. Does not contact Instagram. |
 | `publish <path>` | Posts a single jpg, jpeg, png or mp4 file, or all of them in a folder one after another, in filename order. Without options they become stories. `--as post` posts to the feed instead, where videos become Reels. `--caption <text>` sets the text of feed posts. Stops if a file was already posted the same way earlier; `--again` posts it anyway. `--dry-run` only lists the files and does not contact Instagram. |
-| `repost <link or file>` | Shares an existing post or Reel of any account, with its author credited. For a file downloaded with yt-dlp, it shares the original post, whose ID is in brackets at the end of the file name. Without options it is reposted, like with the Repost button in the app. `--as story` shows it in your story instead. If this tool already shared the post the same way, the command stops; `--again` shares it anyway. `--dry-run` only checks the link or file name and does not contact Instagram. |
+| `repost <link or file>` | Shares an existing post or Reel of any account, with its author credited. Files from `sync-collections` or yt-dlp identify the original post by the ID in brackets at the end of the file name. Without options it is reposted, like with the Repost button in the app. `--as story` shows it in your story instead. If this tool already shared the post the same way, the command stops; `--again` shares it anyway. `--dry-run` only checks the link or file name and does not contact Instagram. |
+| `sync-collections <path>` | Downloads missing photos, videos and captions into a folder for each named saved collection. Files start with the local download date. Each media download is printed, followed by totals for downloaded, skipped and failed posts. |
 | `sync` | Updates the views, likes and replies of stories from the last 24 hours and feed posts from the last 30 days once. Then submits to statistics-api once if configured. |
 | `listen` | Updates the same numbers every 15 minutes until you press Ctrl-C. Submits to statistics-api every hour if configured. |
 | `stats` | Prints the latest recorded views, likes and replies per post, oldest first, without contacting Instagram. |
-| `submit` | Sends the recorded views, likes and replies of the last 30 days to statistics-api once, without contacting Instagram. |
+| `submit` | Sends the recorded views, likes and replies and the reposts of the last 30 days to statistics-api once, without contacting Instagram. |
 
 **Run `sync` or `listen` while a story is live.** The numbers of a story are only read during its first 24 hours.
 
@@ -95,12 +97,20 @@ use `--dry-run` to check first. Stories and feed posts are compared separately.
 even in quotes, and runs the rest as another command. The post would be shared, but the command would look failed.
 
 If sharing fails, check in Instagram whether the post was shared before you run `repost` again. Shared posts do not appear
-in `stats` or the dashboard.
+in `stats`. The dashboard shows what was reposted and when, but no views, likes or replies, and nothing that was shared
+with `--as story`.
 
 In `stats`, `- views` means that Instagram provides no views, as for photos in the feed, and `not synced yet` means that
 nothing was read so far. Emoji-only replies to stories are shown, other replies are only counted.
 
 Details: [docs/PUBLISHING.md](docs/PUBLISHING.md).
+
+## Downloading saved collections
+
+The first `sync-collections` run can make many requests, especially for large collections. Instagram may flag the
+account as automated. Start the download yourself. You can press Ctrl-C to stop and rerun the same command with the
+same folder to resume. Completed posts are skipped on the next run.
+See [saved collections in the publishing guide](docs/PUBLISHING.md#downloading-saved-collections).
 
 ## Linking old posts
 
@@ -138,6 +148,7 @@ Leave both empty to switch submitting off. Use one supplier per Instagram accoun
 
 Sent per post: media ID, story or post, file name, **complete local file path**, posting time, views, likes and number
 of replies. Everyone who may see the supplier in the dashboard can read the path. Reply texts and viewers are never sent.
+Sent per repost: short code and link of the original post, and the time it was shared.
 
 While `listen` cannot read from Instagram, it reports that to statistics-api once per hour. `sync` reports a failure
 once. The dashboard shows it until the tool submits again without a failure.

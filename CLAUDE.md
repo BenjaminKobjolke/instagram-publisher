@@ -36,7 +36,7 @@ they are intentionally referenced, not imported.
 - This project's code directory (graphify scan root) is `src/`.
 - Checks: `tools/run_tests.bat`, `tools/run_integration_tests.bat`, `uv run ruff check .`,
   `uv run ruff format --check .`, `uv run mypy src tests`.
-- Commands that contact Instagram (`login`, `publish` and `repost` without `--dry-run`, `sync`, `listen`) are run by the user only. Use `--dry-run` yourself.
+- Commands that contact Instagram (`login`, `publish` and `repost` without `--dry-run`, `sync-collections`, `sync`, `listen`) are run by the user only. Use `--dry-run` where available.
 
 ## Code Analysis
 

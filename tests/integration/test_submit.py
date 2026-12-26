@@ -121,6 +121,31 @@ def test_refused_submit_returns_one_without_showing_the_key(
 
 
 @pytest.mark.usefixtures("clock")
+def test_sync_sends_a_repost_from_a_database_without_posts(
+    run: Callable[..., list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shared_at = datetime.fromtimestamp(NOW, UTC).isoformat()
+    monkeypatch.setattr("instagram_publisher.submitter.fetched_at_now", lambda: shared_at)
+    run("repost", "https://www.instagram.com/reel/DhHpkwuNMXD/")
+    with api_stub(201, {"stored": True}) as (url, requests):
+        monkeypatch.setenv("IGP_STATISTICS_API_URL", url)
+        monkeypatch.setenv("IGP_STATISTICS_API_KEY", "supplier-secret")
+        assert run("sync") == ["0 media updated, 0 failed", "1 posts and 0 days submitted"]
+    (request,) = requests
+    repost = {
+        "media_id": "repost:DhHpkwuNMXD",
+        "kind": "repost",
+        "file_name": "DhHpkwuNMXD",
+        "file_path": "https://www.instagram.com/p/DhHpkwuNMXD/",
+        "posted_at": shared_at,
+        "views": None,
+        "likes": 0,
+        "replies": 0,
+    }
+    assert request.body == {"fetched_at": shared_at, "posts": [repost], "daily": []}
+
+
+@pytest.mark.usefixtures("clock")
 def test_submit_sends_old_and_new_posts_of_a_renamed_account(
     api: FakeApi,
     images: Path,

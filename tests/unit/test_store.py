@@ -216,6 +216,17 @@ def test_repeated_repost_updates_the_time(store: PostStore) -> None:
     assert store.last_reposted_at(TEST_ACCOUNT.account_id, RepostKind.STORY, "CODE") == NOW + 5
 
 
+def test_reposts_lists_one_kind_of_one_account_oldest_first(store: PostStore) -> None:
+    newer, older = (Repost(TEST_ACCOUNT.account_id, RepostKind.REPOST, code, at) for code, at in (("B", 9), ("A", 5)))
+    store.save_repost(newer)
+    store.save_repost(older)
+    store.save_repost(replace(older, kind=RepostKind.STORY))
+    store.save_repost(replace(older, account_id=OTHER_ACCOUNT.account_id))
+    reposts = store.reposts(TEST_ACCOUNT.account_id, RepostKind.REPOST)
+    assert reposts == [older, newer]
+    assert all(isinstance(repost.kind, RepostKind) for repost in reposts)
+
+
 def test_missing_folder_is_created(tmp_path: Path) -> None:
     path = tmp_path / "new" / "folder" / "posts.sqlite3"
     with PostStore(path):

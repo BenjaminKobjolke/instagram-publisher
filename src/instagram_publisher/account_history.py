@@ -53,9 +53,10 @@ class AccountHistory:
             )
 
     def resolve(self, username: str) -> AccountIdentity | None:
-        """The account for a command that does not contact Instagram; None while there are no posts at all."""
+        """The account for a command that does not contact Instagram; None while there are no posts and no reposts."""
         self.require_linked()
-        return self._confirmed(username) if self._groups() else None
+        (has_reposts,) = self._db.execute("SELECT EXISTS (SELECT 1 FROM reposts)").fetchone()
+        return self._confirmed(username) if self._groups() or has_reposts else None
 
     def preview_link(self, source: str, username: str) -> HistoryLink:
         """Tell what link would do; raise the same errors."""

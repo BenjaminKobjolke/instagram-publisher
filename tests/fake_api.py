@@ -4,10 +4,16 @@ import json
 from itertools import count
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import urlsplit
 
 from aiograpi.types import Account, DirectThread, Media, Viewer
+from pydantic import HttpUrl
 
+from instagram_publisher.constants import MEDIA_TYPE_VIDEO
 from tests.helpers import OTHER_USER_ID, TEST_USER_ID, make_account, make_media, make_thread, story_reply
+
+_RECIPE_COLLECTION_ID = "10"
+_SAVED_POST_CODE = "DhHpkwuNMXD"
 
 
 class FakeApi:
@@ -22,6 +28,7 @@ class FakeApi:
         self.reads: list[str] = []
         self.uploads: list[tuple[str, str, str]] = []
         self.shares: list[tuple[str, str]] = []
+        self.downloads: list[str] = []
         self.loaded_sessions = 0
         self._media_ids = count(1)
 
@@ -55,7 +62,7 @@ class FakeApi:
         return self._upload("clip", path, caption)
 
     def media_pk_from_code(self, code: str) -> str:
-        return {"DhHpkwuNMXD": "123"}[code]
+        return {_SAVED_POST_CODE: "123"}[code]
 
     async def media_info_v1(self, media_pk: str) -> Media:
         self.reads.append("media_info_v1")
@@ -83,6 +90,37 @@ class FakeApi:
 
     async def direct_pending_inbox(self, amount: int) -> list[DirectThread]:
         return []
+
+    async def private_request(self, endpoint: str, params: dict[str, str]) -> dict[str, object]:
+        assert endpoint == "collections/list/"
+        assert params["max_id"] == ""
+        return {
+            "items": [
+                {
+                    "collection_id": _RECIPE_COLLECTION_ID,
+                    "collection_name": "Recipes",
+                    "collection_type": "MEDIA",
+                    "collection_media_count": 1,
+                }
+            ]
+        }
+
+    async def collection_medias_v1_chunk(self, collection_pk: str, max_id: str = "") -> tuple[list[Media], str]:
+        assert collection_pk == _RECIPE_COLLECTION_ID
+        assert max_id == ""
+        media = make_media(
+            code=_SAVED_POST_CODE,
+            media_type=MEDIA_TYPE_VIDEO,
+            video_url=HttpUrl("https://example.test/recipe.mp4"),
+            caption_text="A saved recipe",
+        )
+        return [media], ""
+
+    async def video_download_by_url(self, url: str, filename: str, folder: Path) -> Path:
+        path = folder / f"{filename}{Path(urlsplit(url).path).suffix}"
+        path.write_bytes(b"saved media")
+        self.downloads.append(url)
+        return path
 
     def _upload(self, method: str, path: Path, caption: str) -> SimpleNamespace:
         self.uploads.append((method, path.name, caption))

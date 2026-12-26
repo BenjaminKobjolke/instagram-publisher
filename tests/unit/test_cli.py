@@ -39,7 +39,7 @@ def test_help_lists_the_commands(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as error:
         main(["--help"])
     assert error.value.code == 0
-    assert "{stats,login,link-history,publish,repost,sync,listen,submit}" in capsys.readouterr().out
+    assert "{stats,login,link-history,publish,repost,sync-collections,sync,listen,submit}" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("argv", [[], ["nope"]])

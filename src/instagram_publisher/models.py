@@ -132,6 +132,33 @@ class Repost:
 
 
 @dataclass(frozen=True)
+class SavedCollection:
+    """A named Instagram collection belonging to the signed-in account."""
+
+    collection_id: str
+    name: str
+
+
+@dataclass(frozen=True)
+class SavedPost:
+    """A saved post with its media links in display order."""
+
+    code: str
+    username: str
+    caption: str
+    urls: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class DownloadResult:
+    """The number of saved posts downloaded, already present, or failed."""
+
+    downloaded: int
+    skipped: int
+    failed: int
+
+
+@dataclass(frozen=True)
 class Totals:
     views: int | None
     likes: int
@@ -174,7 +201,7 @@ class PostStats:
 @dataclass(frozen=True)
 class RunPost:
     media_id: str
-    kind: PostKind
+    kind: PostKind | RepostKind
     file_name: str
     file_path: str
     posted_at: str

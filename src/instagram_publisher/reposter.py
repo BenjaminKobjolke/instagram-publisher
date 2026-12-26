@@ -22,14 +22,20 @@ _POST_PATH = re.compile(r"(?:/[A-Za-z0-9_.]+)?/(?:p|reel|reels|tv)/([A-Za-z0-9_-
 _DOWNLOAD_NAME = re.compile(rf".*\[([A-Za-z0-9_-]{{{SHORT_CODE_CHARS}}})\]")
 
 
+def downloaded_code(path: Path) -> str | None:
+    """Read the bracketed post code at the end of a download's file name stem."""
+    match = _DOWNLOAD_NAME.fullmatch(path.stem)
+    return match[1] if match else None
+
+
 def post_code(source: str) -> str:
     """Read the short code from the link of a post or Reel, or from the name of a file that yt-dlp downloaded."""
     path = Path(source)
     if path.is_file():
-        name = _DOWNLOAD_NAME.fullmatch(path.stem)
-        if name is None:
+        code = downloaded_code(path)
+        if code is None:
             raise PublishError(f"The file name does not end with the ID of an Instagram post in brackets: {path.name}")
-        return name[1]
+        return code
     try:
         parts = urlsplit(source)
         known = parts.scheme in ("http", "https") and parts.hostname in INSTAGRAM_HOSTS

@@ -15,6 +15,7 @@ MAX_VIDEO_SHORT_SIDE_PX = 1080
 MAX_CAPTION_CHARS = 2200
 
 INSTAGRAM_HOSTS = frozenset({"instagram.com", "www.instagram.com", "m.instagram.com"})
+POST_LINK = "https://www.instagram.com/p/{code}/"
 # Links to private posts have a longer code; aiograpi also reads only this part.
 SHORT_CODE_CHARS = 11
 

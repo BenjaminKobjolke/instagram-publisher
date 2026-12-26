@@ -1,4 +1,4 @@
-"""Access to Instagram; the only module that knows aiograpi and asyncio."""
+"""Shared aiograpi session, event loop and error translation for Instagram operations."""
 
 import asyncio
 import io
@@ -120,7 +120,7 @@ class InstagramClient:
 
     def __init__(self, settings: Settings, api: Client | None = None) -> None:
         self._settings = settings
-        self._api = api or Client(delay_range=REQUEST_DELAY_RANGE)
+        self.api = api or Client(delay_range=REQUEST_DELAY_RANGE)
         # None until a login succeeds.
         self._account: AccountIdentity | None = None
 
@@ -138,10 +138,10 @@ class InstagramClient:
         if self._account is None:
             self._load_session()
             # aiograpi's own handlers call input().
-            self._api.challenge_code_handler = _challenge_code_handler(ask_code)
-            self._api.change_password_handler = _refuse_password_change
-            account = self._run(self._authenticate(code))
-            self._api.dump_settings(self._settings.session_path)
+            self.api.challenge_code_handler = _challenge_code_handler(ask_code)
+            self.api.change_password_handler = _refuse_password_change
+            account = self.run(self._authenticate(code))
+            self.api.dump_settings(self._settings.session_path)
             self._account = account
         return self.verified_account.username
 
@@ -157,18 +157,18 @@ class InstagramClient:
         operation: Coroutine[Any, Any, Any]
         match upload.kind:
             case PostKind.STORY if is_video(upload.path):
-                operation = self._api.video_upload_to_story(upload.path, upload.caption, upload.thumbnail)
+                operation = self.api.video_upload_to_story(upload.path, upload.caption, upload.thumbnail)
             case PostKind.STORY:
-                operation = self._api.photo_upload_to_story(upload.path, upload.caption)
+                operation = self.api.photo_upload_to_story(upload.path, upload.caption)
             case PostKind.POST if is_video(upload.path):
-                operation = self._api.clip_upload(upload.path, upload.caption, upload.thumbnail)
+                operation = self.api.clip_upload(upload.path, upload.caption, upload.thumbnail)
             case PostKind.POST:
-                operation = self._api.photo_upload(upload.path, upload.caption)
+                operation = self.api.photo_upload(upload.path, upload.caption)
             case unexpected:
                 assert_never(unexpected)
         # aiograpi prints its video analysis, which would mix with the results of the command.
         with redirect_stdout(io.StringIO()):
-            return str(self._run(operation).pk)
+            return str(self.run(operation).pk)
 
     def repost(self, code: str, kind: RepostKind) -> str:
         """Share the post with this short code once and return the name of its author."""
@@ -176,14 +176,14 @@ class InstagramClient:
         operation: Coroutine[Any, Any, Any]
         match kind:
             case RepostKind.REPOST:
-                operation = self._api.media_note_create(media.id)
+                operation = self.api.media_note_create(media.id)
             case RepostKind.STORY:
-                operation = self._api.media_share_to_story(media.id)
+                operation = self.api.media_share_to_story(media.id)
             case unexpected:
                 assert_never(unexpected)
         try:
             with redirect_stdout(io.StringIO()):
-                answer = self._run(operation)
+                answer = self.run(operation)
             share_id = answer["id"] if kind is RepostKind.REPOST else answer.pk
             problem = "" if share_id else "Instagram did not confirm it"
         except MALFORMED_ANSWER:
@@ -196,9 +196,9 @@ class InstagramClient:
         return str(media.user.username)
 
     def _find_media(self, code: str) -> Media:
-        pk = self._api.media_pk_from_code(code)
+        pk = self.api.media_pk_from_code(code)
         try:
-            media: Media = self._run(self._api.media_info_v1(pk))
+            media: Media = self.run(self.api.media_info_v1(pk))
             usable = media.user.username and media.id == f"{pk}_{media.user.pk}"
         except MALFORMED_ANSWER:
             usable = False
@@ -208,7 +208,7 @@ class InstagramClient:
 
     def story_counts(self, media_id: str) -> StoryCounts:
         # Instagram provides neither a total count nor a time per viewer, so the whole list is read and counted.
-        viewers: list[Viewer] = self._run(self._api.story_viewers(media_id))
+        viewers: list[Viewer] = self.run(self.api.story_viewers(media_id))
         return StoryCounts(views=len(viewers), likes=sum(viewer.has_liked for viewer in viewers))
 
     def post_totals(self) -> dict[str, Totals]:
@@ -216,7 +216,7 @@ class InstagramClient:
         # shortcut: only the newest FEED_PAGE_SIZE own posts are refreshed; Instagram has no request for the
         # counters of given ids. Read posts one by one with media_info if tool posts fall off the first page.
         medias: list[Media]
-        medias, _ = self._run(self._api.user_medias_paginated_v1(self._api.user_id, FEED_PAGE_SIZE))
+        medias, _ = self.run(self.api.user_medias_paginated_v1(self.api.user_id, FEED_PAGE_SIZE))
         return {
             str(media.pk): Totals(
                 # A missing play count can arrive as 0.
@@ -230,8 +230,8 @@ class InstagramClient:
     def story_replies(self) -> list[Reply]:
         """Read the replies to stories from the inbox and the message requests."""
         threads: list[DirectThread] = [
-            *self._run(self._api.direct_threads(amount=INBOX_THREADS)),
-            *self._run(self._api.direct_pending_inbox(INBOX_THREADS)),
+            *self.run(self.api.direct_threads(amount=INBOX_THREADS)),
+            *self.run(self.api.direct_pending_inbox(INBOX_THREADS)),
         ]
         messages = [message for thread in threads for message in thread.messages]
         AppLogger.debug("Direct messages read", item_types=dict(Counter(message.item_type for message in messages)))
@@ -244,7 +244,7 @@ class InstagramClient:
         if not path.exists():
             return
         try:
-            self._api.load_settings(path)
+            self.api.load_settings(path)
         except ValueError:
             raise InstagramError(f"The session file {path} is damaged. Delete it and log in again") from None
         AppLogger.debug("Session file loaded", path=path)
@@ -253,22 +253,22 @@ class InstagramClient:
         """Reuse the loaded session or log in, and return the verified account."""
         username, password = self._settings.username.strip(), self._settings.password
         expired = False
-        if self._api.user_id:
+        if self.api.user_id:
             # aiograpi's login would send the same request but ignore whose account answers.
             # The challenge flow reads both values.
-            self._api.username, self._api.password = username, password
+            self.api.username, self.api.password = username, password
             try:
                 return await self._verify_account()
             except LoginRequired:
                 expired = True
-        if not await self._api.login(username, password, relogin=expired, verification_code=code):
+        if not await self.api.login(username, password, relogin=expired, verification_code=code):
             raise InstagramError("Instagram did not accept the login")
         return await self._verify_account()
 
     async def _verify_account(self) -> AccountIdentity:
         """Ask Instagram whose account is signed in; any other than the configured one is an error."""
         try:
-            account: Account = await self._api.account_info()
+            account: Account = await self.api.account_info()
         except (KeyError, TypeError):
             # aiograpi reads the answer without checking its shape.
             account_id = name = ""
@@ -285,7 +285,7 @@ class InstagramClient:
             )
         return AccountIdentity(account_id, name)
 
-    def _run(self, operation: Coroutine[Any, Any, Answer]) -> Answer:
+    def run(self, operation: Coroutine[Any, Any, Answer]) -> Answer:
         """Run one aiograpi coroutine; the only place that catches aiograpi's exceptions."""
         try:
             return self._runner.run(operation)

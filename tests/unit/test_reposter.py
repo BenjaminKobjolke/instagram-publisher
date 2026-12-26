@@ -9,7 +9,7 @@ from publisher_library import format_local_time
 from instagram_publisher.constants import STORY_LIFETIME_SECONDS
 from instagram_publisher.errors import InstagramError, PublishError
 from instagram_publisher.models import AccountIdentity, Repost, RepostKind
-from instagram_publisher.reposter import Reposter, post_code
+from instagram_publisher.reposter import Reposter, downloaded_code, post_code
 from instagram_publisher.settings import Settings
 from instagram_publisher.store import PostStore
 from tests.helpers import NOW, OTHER_ACCOUNT, TEST_ACCOUNT, make_files
@@ -112,6 +112,10 @@ def test_post_code_needs_an_existing_file(images: Path) -> None:
     for path in (folder, images / f"missing [{CODE}].mp4"):
         with pytest.raises(PublishError, match="and not a file"):
             post_code(str(path))
+
+
+def test_downloaded_code_returns_none_without_a_code_in_the_name() -> None:
+    assert downloaded_code(Path("clip [1080p].mp4")) is None
 
 
 def test_preview_works_offline_and_without_any_post(reposter: Reposter, client: MagicMock, store: PostStore) -> None:

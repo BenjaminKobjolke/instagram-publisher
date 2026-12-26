@@ -6,9 +6,9 @@ import pytest
 
 from instagram_publisher.account_history import AccountHistory
 from instagram_publisher.errors import AppError
-from instagram_publisher.models import AccountIdentity, HistoryLink, NameGroup
+from instagram_publisher.models import AccountIdentity, HistoryLink, NameGroup, Repost, RepostKind
 from instagram_publisher.store import PostStore
-from tests.helpers import LEGACY_QUERIES, query, run_sql
+from tests.helpers import LEGACY_QUERIES, NOW, TEST_ACCOUNT, query, run_sql
 
 OWNERS = "SELECT media_id, account_id FROM posts ORDER BY rowid"
 ACCOUNTS = "SELECT account_id, username FROM accounts ORDER BY account_id"
@@ -159,3 +159,10 @@ def test_unlinked_posts_block_until_every_name_is_linked(history: AccountHistory
 def test_empty_database_needs_no_confirmed_account(store: PostStore) -> None:
     store.history.require_linked()
     assert store.history.resolve("unknown") is None
+
+
+def test_database_with_only_a_repost_needs_a_confirmed_account(store: PostStore) -> None:
+    store.save_repost(Repost(TEST_ACCOUNT.account_id, RepostKind.REPOST, "CODE", NOW))
+    assert store.history.resolve("test_user") == TEST_ACCOUNT
+    with pytest.raises(AppError, match="'unknown' has not been confirmed yet"):
+        store.history.resolve("unknown")

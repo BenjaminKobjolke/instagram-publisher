@@ -1,4 +1,4 @@
-"""Command line for the Instagram login, publishing, reposting, and collecting, showing and submitting statistics."""
+"""Command line for Instagram login, publishing, reposting, collection downloads and statistics."""
 
 import argparse
 import io
@@ -7,7 +7,6 @@ import sqlite3
 import sys
 import unicodedata
 from collections.abc import Iterable, Sequence
-from enum import StrEnum
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -15,8 +14,11 @@ from publisher_library import format_local_time, format_preview
 
 from instagram_publisher.account_history import AccountHistory, quote_names
 from instagram_publisher.app_logger import AppLogger
+from instagram_publisher.cli_parser import Command, parse_arguments
+from instagram_publisher.collection_client import CollectionClient
+from instagram_publisher.collection_sync import CollectionSync
 from instagram_publisher.collector import Collector
-from instagram_publisher.constants import ENV_IG_USERNAME, ENV_STATISTICS_API_KEY, ENV_STATISTICS_API_URL, POLL_SECONDS
+from instagram_publisher.constants import ENV_STATISTICS_API_KEY, ENV_STATISTICS_API_URL
 from instagram_publisher.errors import AppError, ConfigError
 from instagram_publisher.instagram_client import InstagramClient
 from instagram_publisher.models import PostKind, RepostKind, SelectedFile
@@ -34,90 +36,6 @@ CAPTION_PREVIEW_CHARS = 40
 
 # Categories used for emoji, skin tones, joiners, variants, and spaces.
 _EMOJI_CATEGORIES = {"So", "Sk", "Cf", "Mn", "Zs"}
-
-
-class Command(StrEnum):
-    STATS = "stats"
-    LOGIN = "login"
-    LINK_HISTORY = "link-history"
-    PUBLISH = "publish"
-    REPOST = "repost"
-    SYNC = "sync"
-    LISTEN = "listen"
-    SUBMIT = "submit"
-
-
-def create_argument_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="instagram-publisher",
-        description="Log in to Instagram, publish images and videos, share existing posts, "
-        "and collect, show and submit statistics.",
-    )
-    commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser(Command.STATS, help="print the latest recorded totals for each post")
-    login = commands.add_parser(
-        Command.LOGIN,
-        help="log in to Instagram and save the session; the only command that may ask for input",
-        description="Log in to Instagram and save the session. "
-        "This is the only command that prompts: it asks for a code when Instagram sends one.",
-    )
-    login.add_argument("--code", default="", help="two-factor authentication code")
-    link = commands.add_parser(
-        Command.LINK_HISTORY,
-        help="link posts from before the account number was stored to your account, without contacting Instagram",
-        description=f"Link the posts stored under an old name to the account that {ENV_IG_USERNAME} names. "
-        "Shows what would be linked; only --apply changes something.",
-    )
-    link.add_argument(
-        "--from", dest="source", metavar="OLD_NAME", required=True, help="name the posts are stored under"
-    )
-    link.add_argument("--apply", action="store_true", help="link the posts")
-    publish = commands.add_parser(Command.PUBLISH, help="post one image or video, or all of a folder in filename order")
-    publish.add_argument("path", type=Path, help="file or folder")
-    publish.add_argument(
-        "--as",
-        dest="kind",
-        choices=[kind.value for kind in PostKind],
-        default=PostKind.STORY.value,
-        help="post as stories (default) or to the feed, where videos become Reels",
-    )
-    publish.add_argument(
-        "--caption", help="text for --as post; a text file with the same name next to a file replaces it"
-    )
-    publish.add_argument("--dry-run", action="store_true", help="list the files without contacting Instagram")
-    publish.add_argument("--again", action="store_true", help="post files even if they were posted before and expired")
-    repost = commands.add_parser(Command.REPOST, help="share an existing post or Reel of any account")
-    repost.add_argument(
-        "source", help="link to the post or Reel, without the part from the ? on, or a file downloaded with yt-dlp"
-    )
-    repost.add_argument(
-        "--as",
-        dest="kind",
-        choices=[kind.value for kind in RepostKind],
-        default=RepostKind.REPOST.value,
-        help="repost it like the button in the app (default) or show it in your story",
-    )
-    repost.add_argument(
-        "--dry-run", action="store_true", help="check the link or file name without contacting Instagram"
-    )
-    repost.add_argument("--again", action="store_true", help="share it even if this tool already did")
-    commands.add_parser(
-        Command.SYNC, help="read the views, likes and replies of live stories and posts once; submit them if configured"
-    )
-    commands.add_parser(
-        Command.LISTEN,
-        help=f"read them every {POLL_SECONDS // 60} minutes until Ctrl-C; submit hourly if configured",
-    )
-    commands.add_parser(Command.SUBMIT, help="send the recorded views, likes and replies to the statistics API once")
-    return parser
-
-
-def _parse_arguments(argv: Sequence[str] | None) -> argparse.Namespace:
-    parser = create_argument_parser()
-    args = parser.parse_args(argv)
-    if args.command == Command.PUBLISH and args.kind == PostKind.STORY and args.caption is not None:
-        parser.error("--caption needs --as post, stories have no caption")
-    return args
 
 
 def _is_emoji_only(text: str) -> bool:
@@ -205,6 +123,15 @@ def _repost(reposter: Reposter, args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _sync_collections(sync: CollectionSync, parent: Path) -> int:
+    def report(path: Path) -> None:
+        print(f"downloaded  {path.parent.name}  {path.name}", flush=True)
+
+    result = sync.sync(parent, report)
+    print(f"{result.downloaded} posts downloaded, {result.skipped} already there, {result.failed} failed")
+    return EXIT_FAILED if result.failed else EXIT_OK
+
+
 def _sync(collector: Collector, submitter: Submitter | None) -> int:
     try:
         result = collector.sync()
@@ -240,6 +167,10 @@ def _submit(submitter: Submitter | None) -> int:
 
 
 def _run(args: argparse.Namespace, settings: Settings) -> int:
+    if args.command == Command.SYNC_COLLECTIONS:
+        with InstagramClient(settings) as client:
+            return _sync_collections(CollectionSync(client, CollectionClient(client)), args.path)
+
     with PostStore(settings.db_path) as store:
         if args.command == Command.STATS:
             return _stats(store)
@@ -264,7 +195,7 @@ def _run(args: argparse.Namespace, settings: Settings) -> int:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = _parse_arguments(argv)
+    args = parse_arguments(argv)
     for stream in (sys.stdout, sys.stderr):
         if isinstance(stream, io.TextIOWrapper):
             stream.reconfigure(encoding="utf-8")

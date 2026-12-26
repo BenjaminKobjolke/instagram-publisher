@@ -10,7 +10,17 @@ from statistics_api_supplier import StatisticsApiClient, SupplierConfig
 from statistics_api_supplier.testing import api_stub
 
 from instagram_publisher.errors import SubmitError
-from instagram_publisher.models import InstagramRun, PostKind, Reply, RunDay, RunPost, Totals
+from instagram_publisher.models import (
+    AccountIdentity,
+    InstagramRun,
+    PostKind,
+    Reply,
+    Repost,
+    RepostKind,
+    RunDay,
+    RunPost,
+    Totals,
+)
 from instagram_publisher.store import PostStore
 from instagram_publisher.submitter import Submitter, build_run
 from tests.helpers import OTHER_ACCOUNT, TEST_ACCOUNT, UNLINK_POSTS, make_post, run_sql
@@ -124,6 +134,56 @@ def test_other_accounts_are_left_out(store: PostStore) -> None:
     store.add_post(make_post(account=OTHER_ACCOUNT, posted_at=at("2026-12-22T10:00:00")))
     store.save_totals("AAA", "2026-12-22", Totals(1, 1, 1))
     assert build_run(store, TEST_ACCOUNT.account_id, FETCHED_AT) == InstagramRun(FETCHED_AT, [], [])
+
+
+def share(
+    store: PostStore,
+    code: str,
+    reposted_at: str,
+    kind: RepostKind = RepostKind.REPOST,
+    account: AccountIdentity = TEST_ACCOUNT,
+) -> None:
+    store.save_repost(Repost(account.account_id, kind, code, at(reposted_at)))
+
+
+def test_repost_is_sent_without_any_post_and_without_figures(store: PostStore) -> None:
+    share(store, "DhHpkwuNMXD", "2026-12-21T19:30:00")
+    link = "https://www.instagram.com/p/DhHpkwuNMXD/"
+    shared_at = "2026-12-21T19:30:00+00:00"
+    assert build_run(store, TEST_ACCOUNT.account_id, FETCHED_AT) == InstagramRun(
+        FETCHED_AT,
+        [RunPost("repost:DhHpkwuNMXD", RepostKind.REPOST, "DhHpkwuNMXD", link, shared_at, None, 0, 0)],
+        [],
+    )
+
+
+def test_repost_does_not_change_the_days_of_the_posts(store: PostStore) -> None:
+    store.add_post(make_post(posted_at=at("2026-12-22T10:00:00")))
+    store.save_totals("AAA", "2026-12-22", Totals(5, 1, 0))
+    share(store, "CODE", "2026-12-20T10:00:00")
+    run = build_run(store, TEST_ACCOUNT.account_id, FETCHED_AT)
+    assert [post.media_id for post in run.posts] == ["AAA", "repost:CODE"]
+    assert run.daily == [RunDay("2026-12-22", 5, 1, 0)]
+
+
+def test_only_recent_reposts_of_the_account_are_sent(store: PostStore) -> None:
+    share(store, "OLD", "2026-11-22T23:59:59")
+    share(store, "FIRST", "2026-11-23T00:00:00")
+    share(store, "LAST", "2026-12-22T23:59:59")
+    share(store, "FUTURE", "2026-12-23T00:00:00")
+    share(store, "STORY", "2026-12-22T10:00:00", kind=RepostKind.STORY)
+    share(store, "OTHER", "2026-12-22T10:00:00", account=OTHER_ACCOUNT)
+    posts = build_run(store, TEST_ACCOUNT.account_id, FETCHED_AT).posts
+    assert [post.file_name for post in posts] == ["FIRST", "LAST"]
+
+
+def test_submit_sends_a_repost_from_a_database_without_posts(store: PostStore, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("instagram_publisher.submitter.fetched_at_now", lambda: FETCHED_AT)
+    share(store, "CODE", "2026-12-22T10:00:00")
+    with patch.object(StatisticsApiClient, "submit_run") as sent:
+        run = Submitter(SupplierConfig("http://api.test", KEY), store, TEST_ACCOUNT.username).submit()
+    sent.assert_called_once_with(run.to_json())
+    assert [post.file_name for post in run.posts] == ["CODE"]
 
 
 def test_submit_posts_the_run_with_the_key(store: PostStore) -> None:

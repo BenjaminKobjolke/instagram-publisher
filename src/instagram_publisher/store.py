@@ -98,6 +98,14 @@ class PostStore:
         ).fetchone()
         return cast(int, row[0]) if row else None
 
+    def reposts(self, account_id: str, kind: RepostKind) -> list[Repost]:
+        rows = self._db.execute(
+            "SELECT account_id, code, reposted_at FROM reposts WHERE account_id = ? AND kind = ? "
+            "ORDER BY reposted_at, rowid",
+            (account_id, kind),
+        )
+        return [Repost(owner, kind, code, reposted_at) for owner, code, reposted_at in rows]
+
     def save_repost(self, repost: Repost) -> None:
         with self._db:
             self._db.execute(

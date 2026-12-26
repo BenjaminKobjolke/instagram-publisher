@@ -1,6 +1,7 @@
 # Publishing and Tracking
 
-How the tool posts images and videos to Instagram, shares existing posts, and records views, likes and replies.
+How the tool posts images and videos to Instagram, shares existing posts, downloads saved collections, and records
+views, likes and replies.
 For setup, the command overview and the warning about the private API, see the [README](../README.md).
 
 Not everything here has been seen with a real account yet, see [Not yet confirmed](#not-yet-confirmed).
@@ -13,13 +14,15 @@ Not everything here has been seen with a real account yet, see [Not yet confirme
 | `link-history --from OLD_NAME` | Once | Nothing | Nothing; with `--apply` the account number in `posts` |
 | `publish <path>` | Until all files are posted | A login, then one upload per file | Session file, `accounts`, `posts` |
 | `repost <link or file>` | Once | A login, then the details of the post and one share | Session file, `accounts`, `reposts` |
+| `sync-collections <path>` | Once | A login, then named collections, their posts and missing media | Session file, collection folders with photos, videos and captions |
 | `sync` | Once, then submits once if configured | A login, then viewers and chats for stories, the newest own posts for feed posts | Session file, `accounts`, `replies`, `totals` |
 | `listen` | Until Ctrl-C, submits every hour if configured | The same as `sync`, every 15 minutes | The same as `sync` |
 | `stats` | Once | Nothing, reads the database only | Nothing |
 | `submit` | Once | Nothing, sends the database figures to statistics-api | Nothing |
 
-`publish --dry-run` and `repost --dry-run` do not log in either. Every command creates the database when it is
-missing and upgrades one from an earlier version, see [Accounts and renames](#accounts-and-renames).
+`publish --dry-run` and `repost --dry-run` do not log in either. Commands that use the database create it when it is
+missing and upgrade earlier versions. See [Accounts and renames](#accounts-and-renames). Collection downloads use
+the session and the files in the destination.
 
 `sync` reads the media that this tool posted to the signed-in account and that are still live: stories for 24 hours, feed
 posts for 30 days. If no story is live, it does not read the chats. If no feed post is live, it does not read the posts.
@@ -97,8 +100,8 @@ Each step is logged, with the elapsed time every 10 seconds while a file is bein
 
 1. Read the short code from the link. Links with `/p/`, `/reel/`, `/reels/` and `/tv/` work, also with a user name before
    that part. Share links (`/share/…`) do not: open them in a browser and copy the address they lead to.
-   For an existing file, the code is taken from the name instead, where yt-dlp puts it: 11 characters in brackets right
-   before the extension, as in `Video by jamesclear [DhHpkwuNMXD].mp4`. The file itself is not read or uploaded.
+   For a file from `sync-collections` or yt-dlp, the code is the 11 characters in brackets right before the extension,
+   as in `20261226_jamesclear [DhHpkwuNMXD].mp4`. The file itself is not read or uploaded.
 2. Log in.
 3. Stop if this tool already shared the post the same way from this account. `--again` skips this check.
 4. Look up the post, share it once and remember the time.
@@ -115,8 +118,37 @@ uses the account that last confirmed the name in `IG_USERNAME`.
   separately. A story counts even after its 24 hours.
 - **There is no automatic retry.** After an error that says `It may be online anyway`, check in Instagram before you run
   the command again. The tool has not remembered that share.
-- **Shared posts have no statistics.** `sync`, `stats` and `submit` ignore them, also those in your story.
+- **Shared posts have no statistics.** `stats` does not list them. If statistics-api is configured, `sync`, `listen` and
+  `submit` send what was reposted and when, without views, likes and replies. Posts shared to your story are not sent. See
+  [STATISTICS_API.md](STATISTICS_API.md#what-is-sent).
 - To undo a repost, use the app. `repost --again` does not replace the earlier one.
+
+## Downloading saved collections
+
+Run `start.bat sync-collections "D:\path\to\saved collections"` to save the signed-in account's named collections.
+The command creates the parent folder if needed and puts each collection in its own folder. It replaces characters
+Windows forbids with underscores, removes trailing dots and spaces, and prefixes reserved or empty names with an
+underscore. If names match after those changes and ignoring case, the command adds the collection ID in brackets.
+A renamed collection goes into a folder with its new name, and the old folder remains.
+
+A file name starts with the local download date in `YYYYMMDD` format and ends with the post code in brackets, as in
+`20261226_jamesclear [DhHpkwuNMXD].mp4`. Album files are numbered from `01`. A post with a caption gets one UTF-8
+`.txt` file beside its first media file. Use a downloaded file with `repost` to share the original post, or use its
+caption file with `publish --as post`.
+
+A later run checks each folder for files with the same bracketed post code, ignoring the date and author in the
+file name. Any matching media file counts as the post being present. If you remove all its media files, the next run
+downloads the post again even if its caption is still there. A post saved in two collections goes into both folders.
+
+The command prints one line per saved photo or video, such as
+`downloaded  Recipes  20261226_jamesclear [DhHpkwuNMXD].mp4`, followed by totals such as
+`12 posts downloaded, 340 already there, 1 failed`. A download failure logs a warning and the command keeps going.
+An error reading a collection or post list stops the run. The exit code is 0 for success, 1 for either kind of
+failure, 2 if the path argument is missing, and 130 if you interrupt the run.
+
+The first run can make many requests, and Instagram may flag the account as automated. Start it yourself when
+you are ready. Press Ctrl-C to interrupt it safely. The command stages each post while downloading its media,
+so you can rerun it with the same folder to resume and skip completed posts.
 
 ## Captions
 
@@ -212,7 +244,8 @@ so Instagram sees the same device each time. If Instagram rejects the session, t
 ## Accounts and renames
 
 Instagram gives every account a permanent number. The tool stores it with each post and finds posts by it, never by name.
-Each successful login saves which number the current name belongs to. That costs no extra request.
+Commands that use posting history record which number the current name belongs to after login. That costs no extra
+request.
 
 ### After a rename
 
@@ -223,7 +256,8 @@ Files that are still live are skipped as before, `sync` keeps updating earlier p
 `publish`, `repost`, `sync` and `listen` also confirm the new name themselves. `publish --dry-run` and `submit` cannot,
 because they do not contact Instagram:
 
-- With a name that no login has confirmed yet, they stop and ask for `start.bat login`. Only an empty database needs none.
+- With a name that no login has confirmed yet, they stop and ask for `start.bat login`. Only a database without posts
+  and reposts needs none.
 - They do not notice a rename by themselves. If another account now has your old name and `IG_USERNAME` still contains it,
   they use your account until a login shows the difference.
 
@@ -269,7 +303,8 @@ to    new_name  (account number 1234567890)
 
 ## aiograpi calls
 
-Used with aiograpi 2.1.25. All of them are in `instagram_client.py`.
+Used with aiograpi 2.1.25. The shared session and regular Instagram operations are in `instagram_client.py`.
+The three collection operations are in `collection_client.py`.
 
 | Purpose | Call |
 |---|---|
@@ -286,6 +321,9 @@ Used with aiograpi 2.1.25. All of them are in `instagram_client.py`.
 | Views and likes of a story | `story_viewers`, counting the viewers and their `has_liked` |
 | Views, likes and comments of feed posts | `user_medias_paginated_v1`, one page of 30 posts |
 | Story replies | `direct_threads` and `direct_pending_inbox`, messages of the type `reel_share` |
+| List saved collections | `private_request("collections/list/")`, with pagination |
+| List the posts in a collection | `collection_medias_v1_chunk`, one page at a time |
+| Download a saved photo or video | `video_download_by_url`, using the links from each page |
 
 ## Database
 
@@ -355,12 +393,16 @@ These points are assumptions in the code. No run with a real account has confirm
 - 100 MB as the largest video file
 - That a story photo that is not 9:16 is center-cropped
 - Both ways of `repost`, and which posts Instagram lets an account share
+- Downloading saved collections with `sync-collections` has only been checked offline.
 
 ## Not supported
 
-- Several images in one post (carousels)
+- Publishing several images in one post (carousels)
+- Naming collection downloads by the date the post was saved. Instagram does not provide that date.
+- Downloading automatic collections such as “All posts”
+- Deleting local files when posts or collections are removed in Instagram
 - Stickers, links and mentions in stories, except the shared post of `repost --as story`
-- Statistics of shared posts
+- Views, likes and replies of shared posts
 - Text on a repost, another background or sticker position, undoing a repost, several links or files at once
 - Recognizing reposts that were made in the app
 - A proxy setting
@@ -371,8 +413,10 @@ These points are assumptions in the code. No run with a real account has confirm
 
 ## Code
 
-All in `src/instagram_publisher/`: `cli.py` (commands and output), `publisher.py` (posting), `reposter.py` (`repost`),
+All in `src/instagram_publisher/`: `cli.py` (command dispatch and output), `cli_parser.py` (arguments and help),
+`publisher.py` (posting), `reposter.py` (`repost`),
 `collector.py` (`sync` and `listen`), `submitter.py` (`submit`),
+`collection_client.py` (saved collections and media requests), `collection_sync.py` (saving collection files),
 `instagram_client.py` (aiograpi and error messages), `store.py` (SQLite), `store_schema.py` (tables and upgrade),
 `account_history.py` (account numbers and `link-history`), `confirmed_login.py` (login that saves the account number),
 `models.py` (typed records and validation of replies), `settings.py` (`.env` values), `constants.py` (limits),
