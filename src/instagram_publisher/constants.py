@@ -1,10 +1,6 @@
 """Fixed values shared by the local Instagram tools."""
 
-MEDIA_MIMETYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".mp4": "video/mp4"}
-VIDEO_KIND = "video"
 CAPTION_SUFFIX = ".txt"
-# Windows creates these by itself.
-IGNORED_FILES = {"thumbs.db", "desktop.ini"}
 
 # Assumed: no real upload has confirmed the size and the two durations yet.
 # Larger videos are shrunk; larger images are rejected.
@@ -14,14 +10,9 @@ POST_MAX_VIDEO_SECONDS = 15 * 60
 
 # Instagram shows at most 1080 pixels.
 MAX_VIDEO_SHORT_SIDE_PX = 1080
-AUDIO_BITRATE_BPS = 128_000
-MIN_VIDEO_BITRATE_BPS = 300_000
-# The rest is kept for the container and for inaccurate bitrates.
-VIDEO_SIZE_FACTOR = 0.9
 
 # Instagram's caption limit.
 MAX_CAPTION_CHARS = 2200
-PROGRESS_SECONDS = 10
 
 INSTAGRAM_HOSTS = frozenset({"instagram.com", "www.instagram.com", "m.instagram.com"})
 # Links to private posts have a longer code; aiograpi also reads only this part.

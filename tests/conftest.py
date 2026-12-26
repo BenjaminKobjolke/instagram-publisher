@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, create_autospec, patch
 
 import pytest
 from aiograpi import Client
+from publisher_library import shrink_video, video_duration
 
 from instagram_publisher.collector import Collector
 from instagram_publisher.constants import ENV_STATISTICS_API_KEY, ENV_STATISTICS_API_URL
@@ -15,7 +16,6 @@ from instagram_publisher.models import StoryCounts
 from instagram_publisher.publisher import Publisher
 from instagram_publisher.settings import Settings
 from instagram_publisher.store import PostStore
-from instagram_publisher.video_tools import shrink_video, video_duration
 from tests.helpers import LEGACY_DATABASE, NOW, TEST_ACCOUNT, TEST_USER_ID, make_account, open_store, run_sql
 
 
@@ -83,7 +83,7 @@ def duration(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
 @pytest.fixture
 def shrink(monkeypatch: pytest.MonkeyPatch, duration: MagicMock) -> MagicMock:
     """Limit files to 5 bytes and replace the conversion by one that writes "tiny"."""
-    mock = MagicMock(spec=shrink_video, side_effect=lambda source, target: target.write_bytes(b"tiny"))
+    mock = MagicMock(spec=shrink_video, side_effect=lambda source, target, **_: target.write_bytes(b"tiny"))
     monkeypatch.setattr("instagram_publisher.publisher.MAX_FILE_BYTES", 5)
     monkeypatch.setattr("instagram_publisher.publisher.shrink_video", mock)
     return mock

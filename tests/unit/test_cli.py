@@ -1,3 +1,4 @@
+import hashlib
 import subprocess
 import sys
 from collections.abc import Callable
@@ -6,12 +7,13 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+from publisher_library import format_local_time
 
 from instagram_publisher.cli import main
 from instagram_publisher.errors import InstagramError
 from instagram_publisher.models import PostKind
 from instagram_publisher.store import PostStore
-from tests.helpers import TEST_ACCOUNT, make_files, query, run_sql
+from tests.helpers import TEST_ACCOUNT, make_files, make_post, query, run_sql
 
 ACCOUNTS = "SELECT account_id, username FROM accounts"
 
@@ -175,6 +177,32 @@ def test_publish_prints_each_post(
         ("1.jpg", kind, caption),
         ("2.jpg", kind, caption),
     ]
+
+
+def test_expired_file_needs_again(
+    db_path: Path, images: Path, client: MagicMock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (images / "renamed.jpg").write_bytes(b"old")
+    (images / "renamed.txt").write_text("Hello", encoding="utf-8")
+    with PostStore(db_path) as store:
+        store.history.register(TEST_ACCOUNT)
+        sha256 = hashlib.sha256(b"old").hexdigest()
+        store.add_post(make_post(kind=PostKind.POST, sha256=sha256, posted_at=1))
+    client.post.return_value = "12"
+    command = ["publish", str(images), "--as", "post"]
+    when = f"(already posted on {format_local_time(1)})"
+    assert main([*command, "--dry-run"]) == 0
+    assert main([*command, "--dry-run", "--again"]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        f"repeat  renamed.jpg  {when}  Hello",
+        f"post  renamed.jpg  {when}  Hello",
+    ]
+    client.login.assert_not_called()
+    assert main(command) == 1
+    assert "Already posted before: renamed.jpg" in capsys.readouterr().err
+    client.post.assert_not_called()
+    assert main([*command, "--again"]) == 0
+    assert capsys.readouterr().out == "posted  renamed.jpg\n"
 
 
 def test_failed_publish_returns_one_and_keeps_the_earlier_lines(

@@ -40,17 +40,38 @@ stdout, its results are in the log.
    files, names starting with `.`, `Thumbs.db` and `desktop.ini` are ignored.
 2. Check every file: format, size, video length and caption. If one cannot be posted, stop. The error names all of them.
 3. Log in. This confirms the account number, also after a rename.
-4. Skip files whose SHA-256 hash matches a live post of the same account and the same kind, or an earlier file in the
-   folder. The same image can therefore be posted once as a story and once to the feed.
+4. Compare the SHA-256 hash of each file with all posts of the same account and the same kind. Skip a file whose post is
+   still live or that equals an earlier file in the folder. Stop if a file was posted longer ago, unless `--again` is given.
+   The same image can therefore be posted once as a story and once to the feed.
 5. Shrink the videos that are too large and make a thumbnail for every video. If one fails, nothing is posted.
 6. Post one file at a time and record it before sending the next.
 
 `--dry-run` leaves out step 3 and stops after step 4. It uses the account that last confirmed the name in `IG_USERNAME`.
-It marks files for step 5 with `(will be shrunk)` and shows the start of each caption.
+It marks files for step 5 with `(will be shrunk)` and shows the start of each caption. Files that would stop the run are
+listed as `repeat` and the exit code stays 0, see below.
 
 Publishing stops at the first error, because continuing would break the order. There is no automatic retry: after a
 timeout the file may already be online. Check in Instagram, then run the same command again to continue with the files
 that were not recorded. If the last file did go online, move it out of the folder first, otherwise it is posted twice.
+
+### Files that were posted before
+
+The hash depends only on the content, not on the name or folder. The most recent post of the same content decides. A story
+counts as live for 24 hours, a feed post for 30 days:
+
+| Last posted | `publish` | `publish --again` |
+|---|---|---|
+| Never | Posts it | Posts it |
+| Still live | Skips it | Skips it |
+| Earlier | Posts nothing, also none of the other files | Posts it |
+
+- The error names every such file: `Nothing was posted. Already posted before: 1.jpg on 2026-12-20 14:30. Add --again to
+  post them anyway`.
+- `--dry-run` shows `repeat  1.jpg  (already posted on 2026-12-20 14:30)`, and with `--again`
+  `post  1.jpg  (already posted on 2026-12-20 14:30)`.
+- After an error halfway, the same command with `--again` continues: files that were posted and recorded are skipped.
+- A file that was exported, resized or compressed again has another hash and counts as new. Posts made in the app and
+  reposts are not compared.
 
 ### Progress
 
@@ -304,6 +325,7 @@ SQLite file at `DB_PATH`. The tool upgrades a database from its own earlier vers
 | `Instagram sent an unusable …` | Instagram changed an answer. Update aiograpi with `update.bat`. |
 | Other messages such as `ClientUnknownError: …` | Errors of aiograpi or the network. Check the connection and try again. |
 | `Nothing was posted. Fix or remove these files` | Convert, shorten or remove the named files, then run `publish` again |
+| `Already posted before: …` after `publish` | Remove the named files from the folder, or add `--again` to post them once more |
 | `videos need ffmpeg and ffprobe` | Install ffmpeg, open a new terminal and check that both start |
 | `Stopped at …` | See [Publishing](#publishing): check in Instagram before you run `publish` again |
 | `Not a link to an Instagram post or Reel, and not a file` | Copy the link of a single post. Links to profiles, stories and other sites do not work. For a file, check the path. |
@@ -350,8 +372,11 @@ These points are assumptions in the code. No run with a real account has confirm
 ## Code
 
 All in `src/instagram_publisher/`: `cli.py` (commands and output), `publisher.py` (posting), `reposter.py` (`repost`),
-`video_tools.py` (ffmpeg), `collector.py` (`sync` and `listen`), `submitter.py` (`submit`),
+`collector.py` (`sync` and `listen`), `submitter.py` (`submit`),
 `instagram_client.py` (aiograpi and error messages), `store.py` (SQLite), `store_schema.py` (tables and upgrade),
 `account_history.py` (account numbers and `link-history`), `confirmed_login.py` (login that saves the account number),
 `models.py` (typed records and validation of replies), `settings.py` (`.env` values), `constants.py` (limits),
 `app_logger.py` (log), `errors.py` (expected failures).
+
+File listing and checks, the hash and repeat check, progress messages and ffmpeg are in
+[`publisher-library`](../../publisher-library/README.md), which the other publishers use too.

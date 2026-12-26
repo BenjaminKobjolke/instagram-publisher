@@ -15,6 +15,7 @@ statistics-api, which feeds the statistics dashboard. The sibling tool for Whats
 - Windows with [uv](https://docs.astral.sh/uv/) and Python 3.11 or 3.12
 - An Instagram account
 - For videos: [ffmpeg](https://ffmpeg.org/) with `ffprobe`, both on the `PATH`
+- [`publisher-library`](../publisher-library/README.md), checked out next to this repository at `../publisher-library`
 - The private `statistics-api-supplier-library`, checked out at `../../Intern/statistics-api-supplier-library` relative
   to this repository. Without access to it, the tool cannot be installed.
 
@@ -73,7 +74,7 @@ start.bat submit
 |---|---|
 | `login` | Logs in, saves the session and the account number, and prints `logged in as <name>`. `--code <code>` passes a two-factor code. If Instagram sends a code by SMS or email, the command asks for it. No other command ever prompts. |
 | `link-history --from OLD_NAME` | Shows which old posts would be linked to the account in `IG_USERNAME`. `--apply` links them. Does not contact Instagram. |
-| `publish <path>` | Posts a single jpg, jpeg, png or mp4 file, or all of them in a folder one after another, in filename order. Without options they become stories. `--as post` posts to the feed instead, where videos become Reels. `--caption <text>` sets the text of feed posts. `--dry-run` only lists the files and does not contact Instagram. |
+| `publish <path>` | Posts a single jpg, jpeg, png or mp4 file, or all of them in a folder one after another, in filename order. Without options they become stories. `--as post` posts to the feed instead, where videos become Reels. `--caption <text>` sets the text of feed posts. Stops if a file was already posted the same way earlier; `--again` posts it anyway. `--dry-run` only lists the files and does not contact Instagram. |
 | `repost <link or file>` | Shares an existing post or Reel of any account, with its author credited. For a file downloaded with yt-dlp, it shares the original post, whose ID is in brackets at the end of the file name. Without options it is reposted, like with the Repost button in the app. `--as story` shows it in your story instead. If this tool already shared the post the same way, the command stops; `--again` shares it anyway. `--dry-run` only checks the link or file name and does not contact Instagram. |
 | `sync` | Updates the views, likes and replies of stories from the last 24 hours and feed posts from the last 30 days once. Then submits to statistics-api once if configured. |
 | `listen` | Updates the same numbers every 15 minutes until you press Ctrl-C. Submits to statistics-api every hour if configured. |
@@ -84,6 +85,11 @@ start.bat submit
 
 If posting fails, `publish` stops. Check in Instagram whether the last file went online, and if it did, move it out
 of the folder. Then run the same command again: files that were recorded and are still live are skipped.
+
+**Files that were posted before:** `publish` recognizes a file by its content, so renaming, moving or copying it makes no
+difference. While the earlier post counts as live, the file is skipped: 24 hours for a story, 30 days for a feed post. After
+that, `publish` names the file with the date of the earlier post and posts nothing. Add `--again` to post it once more, or
+use `--dry-run` to check first. Stories and feed posts are compared separately.
 
 **Delete everything from the `?` on before you pass a link to `repost`.** Windows cuts the command at an `&` in the link,
 even in quotes, and runs the rest as another command. The post would be shared, but the command would look failed.
@@ -145,7 +151,7 @@ Details: [docs/STATISTICS_API.md](docs/STATISTICS_API.md).
 - A story video can last at most 60 seconds, a feed video at most 15 minutes. Longer ones are rejected, not split.
 - A caption can have at most 2200 characters.
 - If one file cannot be posted, `publish` names it and posts nothing.
-- A file is not posted twice the same way while it counts as live: 24 hours for a story, 30 days for a feed post.
+- A file that was exported or compressed again counts as new, and posts made in the app are not known to the tool.
 - Feed posts are updated only while they are among the 30 newest posts of the account.
 - Story replies are searched only in the 20 newest chats and the 20 newest message requests.
 

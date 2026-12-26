@@ -6,11 +6,13 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from publisher_library import format_local_time
+
 from instagram_publisher.confirmed_login import log_in
 from instagram_publisher.constants import INSTAGRAM_HOSTS, SHORT_CODE_CHARS
 from instagram_publisher.errors import PublishError
 from instagram_publisher.instagram_client import InstagramClient
-from instagram_publisher.models import Repost, RepostKind, format_local_time
+from instagram_publisher.models import Repost, RepostKind
 from instagram_publisher.settings import Settings
 from instagram_publisher.store import PostStore
 

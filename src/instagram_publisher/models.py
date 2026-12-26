@@ -3,7 +3,6 @@
 import json
 import re
 from dataclasses import asdict, dataclass
-from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Any, assert_never
@@ -11,18 +10,12 @@ from typing import Annotated, Any, assert_never
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
 from instagram_publisher.constants import (
-    MEDIA_MIMETYPES,
     POST_MAX_VIDEO_SECONDS,
     POST_TRACK_SECONDS,
     STORY_LIFETIME_SECONDS,
     STORY_MAX_VIDEO_SECONDS,
     STORY_REPLY_TYPES,
-    VIDEO_KIND,
 )
-
-
-def is_video(path: Path) -> bool:
-    return MEDIA_MIMETYPES.get(path.suffix.lower(), "").startswith(f"{VIDEO_KIND}/")
 
 
 class PostKind(StrEnum):
@@ -67,10 +60,6 @@ class RepostKind(StrEnum):
                 assert_never(unexpected)
 
 
-def format_local_time(seconds: int) -> str:
-    return datetime.fromtimestamp(seconds).strftime("%Y-%m-%d %H:%M")
-
-
 def normalize_username(name: str) -> str:
     """The form in which two spellings of the same Instagram name are equal."""
     return name.strip().casefold()
@@ -108,6 +97,7 @@ class SelectedFile:
     caption: str
     already_posted: bool
     needs_shrinking: bool
+    expired_post_at: int | None = None  # set when the file was posted before, but is no longer online
 
 
 @dataclass(frozen=True)

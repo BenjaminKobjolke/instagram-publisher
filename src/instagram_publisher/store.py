@@ -57,6 +57,13 @@ class PostStore:
         )
         return [post for row in rows if (post := self._post(row)).posted_at > now - post.kind.lifetime_seconds]
 
+    def last_posted(self, account_id: str) -> dict[tuple[PostKind, str], int]:
+        """Return when each file, identified by its hash, was last posted as each kind; expired posts count too."""
+        rows = self._db.execute(
+            "SELECT kind, sha256, MAX(posted_at) FROM posts WHERE account_id = ? GROUP BY kind, sha256", (account_id,)
+        )
+        return {(PostKind(kind), sha256): posted_at for kind, sha256, posted_at in rows}
+
     def save_reply(self, reply: Reply) -> bool:
         if self._db.execute("SELECT 1 FROM posts WHERE media_id = ?", (reply.media_id,)).fetchone() is None:
             return False

@@ -4,10 +4,11 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+from publisher_library import format_local_time
 
 from instagram_publisher.constants import STORY_LIFETIME_SECONDS
 from instagram_publisher.errors import InstagramError, PublishError
-from instagram_publisher.models import AccountIdentity, Repost, RepostKind, format_local_time
+from instagram_publisher.models import AccountIdentity, Repost, RepostKind
 from instagram_publisher.reposter import Reposter, post_code
 from instagram_publisher.settings import Settings
 from instagram_publisher.store import PostStore

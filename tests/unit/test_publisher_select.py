@@ -8,7 +8,6 @@ import pytest
 from instagram_publisher.constants import (
     MAX_CAPTION_CHARS,
     POST_MAX_VIDEO_SECONDS,
-    STORY_LIFETIME_SECONDS,
     STORY_MAX_VIDEO_SECONDS,
 )
 from instagram_publisher.errors import AppError, PublishError
@@ -150,12 +149,20 @@ def test_live_post_blocks_only_its_own_kind_and_account(publisher: Publisher, st
     assert not publisher.select(images, PostKind.POST)[0].already_posted
 
 
-def test_expired_post_can_be_posted_again(publisher: Publisher, store: PostStore, images: Path) -> None:
+@pytest.mark.parametrize("kind", PostKind)
+def test_expired_post_is_marked_for_its_own_kind(
+    publisher: Publisher, store: PostStore, images: Path, kind: PostKind
+) -> None:
     make_files(images, "1.jpg")
-    sha256 = publisher.select(images, PostKind.STORY)[0].sha256
-    expired = int(time.time()) - STORY_LIFETIME_SECONDS - 1
-    store.add_post(make_post(sha256=sha256, posted_at=expired))
-    assert not publisher.select(images, PostKind.STORY)[0].already_posted
+    (file,) = publisher.read_files(images, kind)
+    expired = int(time.time()) - kind.lifetime_seconds
+    store.add_post(make_post(kind=kind, sha256=file.sha256, posted_at=expired))
+    store.add_post(make_post("other", OTHER_ACCOUNT, kind, sha256=file.sha256, posted_at=expired + 5))
+    marks = {
+        other: [(item.already_posted, item.expired_post_at) for item in publisher.select(images, other)]
+        for other in PostKind
+    }
+    assert marks == {other: [(False, expired if other is kind else None)] for other in PostKind}
 
 
 @pytest.fixture

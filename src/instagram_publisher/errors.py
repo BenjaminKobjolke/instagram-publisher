@@ -1,8 +1,8 @@
 """Expected failures; the CLI turns them into exit code 1."""
 
+from publisher_library import AppError, PublishError
 
-class AppError(Exception):
-    """Base of all expected failures."""
+__all__ = ["AppError", "ConfigError", "InstagramError", "PublishError", "SubmitError"]
 
 
 class ConfigError(AppError):
@@ -11,10 +11,6 @@ class ConfigError(AppError):
 
 class InstagramError(AppError):
     """Instagram is unreachable, refused a request or sent an unusable answer."""
-
-
-class PublishError(AppError):
-    """Files or links could not be selected, posted or shared."""
 
 
 class SubmitError(AppError):

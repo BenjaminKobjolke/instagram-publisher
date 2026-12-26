@@ -24,6 +24,7 @@ from aiograpi.exceptions import (
 from aiograpi.httpx_ext import HTTPError
 from aiograpi.mixins.challenge import ChallengeChoice
 from aiograpi.types import Account, DirectMessage, DirectThread, Media, Viewer
+from publisher_library import is_video
 from pydantic import ValidationError
 
 from instagram_publisher.app_logger import AppLogger
@@ -47,7 +48,6 @@ from instagram_publisher.models import (
     StoryCounts,
     Totals,
     Upload,
-    is_video,
     normalize_username,
     parse_story_reply,
 )

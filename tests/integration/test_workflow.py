@@ -6,10 +6,11 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from publisher_library import format_local_time
 
 from instagram_publisher.cli import main
 from instagram_publisher.collector import Collector
-from instagram_publisher.models import SyncResult, format_local_time
+from instagram_publisher.models import SyncResult
 from tests.fake_api import FakeApi
 from tests.helpers import (
     LEGACY_DATABASE,

@@ -1,6 +1,3 @@
-from datetime import datetime
-from pathlib import Path
-
 import pytest
 from pydantic import ValidationError
 
@@ -10,11 +7,7 @@ from instagram_publisher.constants import (
     STORY_LIFETIME_SECONDS,
     STORY_MAX_VIDEO_SECONDS,
 )
-from instagram_publisher.models import PostKind, Reply, format_local_time, is_video, parse_media_id, parse_story_reply
-
-
-def test_local_time_has_no_seconds() -> None:
-    assert format_local_time(int(datetime(2026, 12, 25, 14, 30, 59).timestamp())) == "2026-12-25 14:30"
+from instagram_publisher.models import PostKind, Reply, parse_media_id, parse_story_reply
 
 
 def test_post_kind_lifetimes_are_exhaustive() -> None:
@@ -27,14 +20,6 @@ def test_post_kind_lifetimes_are_exhaustive() -> None:
 def test_post_kind_video_limits() -> None:
     assert PostKind.STORY.max_video_seconds == STORY_MAX_VIDEO_SECONDS == 60
     assert PostKind.POST.max_video_seconds == POST_MAX_VIDEO_SECONDS == 900
-
-
-@pytest.mark.parametrize(
-    ("name", "expected"),
-    [("a.mp4", True), ("a.MP4", True), ("a.jpg", False), ("a.jpeg", False), ("a.png", False), ("a.txt", False)],
-)
-def test_is_video(name: str, expected: bool) -> None:
-    assert is_video(Path(name)) is expected
 
 
 @pytest.mark.parametrize("raw", [123, "123", "123_456"])

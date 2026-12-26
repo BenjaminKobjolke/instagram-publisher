@@ -11,6 +11,7 @@ from enum import StrEnum
 from pathlib import Path
 
 from dotenv import load_dotenv
+from publisher_library import format_local_time, format_preview
 
 from instagram_publisher.account_history import AccountHistory, quote_names
 from instagram_publisher.app_logger import AppLogger
@@ -18,7 +19,7 @@ from instagram_publisher.collector import Collector
 from instagram_publisher.constants import ENV_IG_USERNAME, ENV_STATISTICS_API_KEY, ENV_STATISTICS_API_URL, POLL_SECONDS
 from instagram_publisher.errors import AppError, ConfigError
 from instagram_publisher.instagram_client import InstagramClient
-from instagram_publisher.models import PostKind, RepostKind, SelectedFile, format_local_time
+from instagram_publisher.models import PostKind, RepostKind, SelectedFile
 from instagram_publisher.publisher import Publisher
 from instagram_publisher.reposter import Reposter, post_code
 from instagram_publisher.settings import DEFAULT_LOG_LEVEL, ENV_FILE, Settings
@@ -84,6 +85,7 @@ def create_argument_parser() -> argparse.ArgumentParser:
         "--caption", help="text for --as post; a text file with the same name next to a file replaces it"
     )
     publish.add_argument("--dry-run", action="store_true", help="list the files without contacting Instagram")
+    publish.add_argument("--again", action="store_true", help="post files even if they were posted before and expired")
     repost = commands.add_parser(Command.REPOST, help="share an existing post or Reel of any account")
     repost.add_argument(
         "source", help="link to the post or Reel, without the part from the ? on, or a file downloaded with yt-dlp"
@@ -167,14 +169,12 @@ def _link_history(history: AccountHistory, username: str, args: argparse.Namespa
     return EXIT_OK
 
 
-def _print_selection(selection: Iterable[SelectedFile], dry_run: bool = False) -> None:
+def _print_selection(selection: Iterable[SelectedFile], dry_run: bool = False, again: bool = False) -> None:
     for file in selection:
         if file.already_posted:
             print(f"skip  {file.path.name}")
         elif dry_run:
-            line = f"post  {file.path.name}"
-            if file.needs_shrinking:
-                line += "  (will be shrunk)"
+            line = format_preview(file.path.name, file.expired_post_at, file.needs_shrinking, again=again)
             if file.caption:
                 # Captions may have several lines; each file gets one.
                 line += f"  {' '.join(file.caption.split())[:CAPTION_PREVIEW_CHARS]}"
@@ -184,9 +184,9 @@ def _print_selection(selection: Iterable[SelectedFile], dry_run: bool = False) -
 def _publish(publisher: Publisher, args: argparse.Namespace) -> int:
     source = args.path, PostKind(args.kind), args.caption or ""
     if args.dry_run:
-        _print_selection(publisher.select(*source), dry_run=True)
+        _print_selection(publisher.select(*source), dry_run=True, again=args.again)
         return EXIT_OK
-    for post in publisher.publish(publisher.read_files(*source), _print_selection):
+    for post in publisher.publish(publisher.read_files(*source), _print_selection, again=args.again):
         print(f"posted  {Path(post.file_path).name}", flush=True)
     return EXIT_OK
 

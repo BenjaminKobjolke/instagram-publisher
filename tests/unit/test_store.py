@@ -237,3 +237,11 @@ def test_new_posts_need_a_known_account_number(
     with pytest.raises(error):
         store.add_post(replace(make_post(), account_id=account_id))
     assert store.stats() == []
+
+
+def test_last_posted_takes_the_newest_post_of_each_kind(store: PostStore) -> None:
+    store.add_post(make_post("NEW", sha256="a", posted_at=NOW))
+    store.add_post(make_post("OLD", sha256="a", posted_at=NOW - 5))
+    store.add_post(make_post("FEED", kind=PostKind.POST, sha256="a", posted_at=1))
+    store.add_post(make_post("OTHER", OTHER_ACCOUNT, sha256="b"))
+    assert store.last_posted(TEST_ACCOUNT.account_id) == {(PostKind.STORY, "a"): NOW, (PostKind.POST, "a"): 1}
