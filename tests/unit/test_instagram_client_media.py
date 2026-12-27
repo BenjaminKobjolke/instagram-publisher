@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from aiograpi.exceptions import LoginRequired, MediaNotFound, PhotoNotUpload, RateLimitError
-from aiograpi.types import Media, Story, UserShort, Viewer
+from aiograpi.types import Media, Story, UserShort
 
 from instagram_publisher.app_logger import AppLogger
 from instagram_publisher.errors import InstagramError
@@ -155,10 +155,33 @@ def test_repost_hides_the_output_of_the_upload(
     assert capsys.readouterr().out == ""
 
 
-def test_story_counts_counts_viewers_and_likes(client: InstagramClient, api: MagicMock) -> None:
-    api.story_viewers.return_value = [Viewer(pk="1", has_liked=True), Viewer(pk="2"), Viewer(pk="3", has_liked=True)]
+def test_story_counts_counts_each_viewer_of_all_pages_once(client: InstagramClient, api: MagicMock) -> None:
+    api.private_request.side_effect = [
+        {"viewers": [{"user": {"pk": 1}, "has_liked": True}, {"user": {"id": "2"}}], "next_max_id": 50},
+        {"viewers": [{"user": {"pk": "2"}}, {"user": {"pk": 3}, "has_liked": True}], "next_max_id": None},
+    ]
     assert client.story_counts("123") == StoryCounts(views=3, likes=2)
-    api.story_viewers.assert_awaited_once_with("123")
+    first, second = api.private_request.await_args_list
+    assert first.args == second.args == ("media/123/list_reel_media_viewer/",)
+    assert "max_id" not in first.kwargs["params"]
+    assert second.kwargs["params"]["max_id"] == "50"
+
+
+def test_story_counts_ignores_unexpected_profile_fields(client: InstagramClient, api: MagicMock) -> None:
+    # aiograpi's story_viewers() rejects the whole list for each of these.
+    user = {"pk": 1, "friendship_status": {"following": False}, "account_badges": None}
+    api.private_request.return_value = {"viewers": [{"user": user, "has_liked": None, "reply_text": None}]}
+    assert client.story_counts("123") == StoryCounts(views=1, likes=0)
+
+
+@pytest.mark.parametrize("answer", [{}, {"viewers": None}, {"viewers": [{"user": {"username": "private_name"}}]}])
+def test_unusable_story_viewers_become_an_instagram_error(
+    answer: dict[str, object], client: InstagramClient, api: MagicMock
+) -> None:
+    api.private_request.return_value = answer
+    with pytest.raises(InstagramError, match="unusable") as caught:
+        client.story_counts("123")
+    assert "private_name" not in str(caught.value)
 
 
 @pytest.mark.parametrize(
@@ -216,7 +239,7 @@ def test_invalid_story_reply_is_skipped_and_logged_without_its_text(
 
 
 READS = [
-    ("story_viewers", lambda client: client.story_counts("123")),
+    ("private_request", lambda client: client.story_counts("123")),
     ("user_medias_paginated_v1", lambda client: client.post_totals()),
     ("direct_threads", lambda client: client.story_replies()),
     ("direct_pending_inbox", lambda client: client.story_replies()),
@@ -235,7 +258,7 @@ def test_failed_reads_become_instagram_errors(
 
 def test_login_required_makes_the_next_call_check_the_account_again(client: InstagramClient, api: MagicMock) -> None:
     client.login()
-    api.story_viewers.side_effect = LoginRequired("logged out")
+    api.private_request.side_effect = LoginRequired("logged out")
     with pytest.raises(InstagramError):
         client.story_counts("123")
     with pytest.raises(InstagramError, match="Not logged in"):

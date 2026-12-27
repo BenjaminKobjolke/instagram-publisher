@@ -23,7 +23,7 @@ from aiograpi.exceptions import (
 )
 from aiograpi.httpx_ext import HTTPError
 from aiograpi.mixins.challenge import ChallengeChoice
-from aiograpi.types import Account, DirectMessage, DirectThread, Media, Viewer
+from aiograpi.types import Account, DirectMessage, DirectThread, Media
 from publisher_library import is_video
 from pydantic import ValidationError
 
@@ -52,6 +52,7 @@ from instagram_publisher.models import (
     parse_story_reply,
 )
 from instagram_publisher.settings import Settings
+from instagram_publisher.story_viewers import read_story_counts
 
 Answer = TypeVar("Answer")
 AskCode = Callable[[str], str]
@@ -207,9 +208,7 @@ class InstagramClient:
         return media
 
     def story_counts(self, media_id: str) -> StoryCounts:
-        # Instagram provides neither a total count nor a time per viewer, so the whole list is read and counted.
-        viewers: list[Viewer] = self.run(self.api.story_viewers(media_id))
-        return StoryCounts(views=len(viewers), likes=sum(viewer.has_liked for viewer in viewers))
+        return self.run(read_story_counts(self.api, media_id))
 
     def post_totals(self) -> dict[str, Totals]:
         """Read the counters of the newest own posts, by media id."""

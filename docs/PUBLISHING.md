@@ -330,7 +330,7 @@ The three collection operations are in `collection_client.py`.
 | Find the post to share | `media_pk_from_code` (offline), `media_info_v1` |
 | Repost | `media_note_create` |
 | Share a post to the story | `media_share_to_story`, which also makes the black background |
-| Views and likes of a story | `story_viewers`, counting the viewers and their `has_liked` |
+| Views and likes of a story | `private_request("media/<id>/list_reel_media_viewer/")`, all pages, counting the viewers and their `has_liked` |
 | Views, likes and comments of feed posts | `user_medias_paginated_v1`, one page of 30 posts |
 | Story replies | `direct_threads` and `direct_pending_inbox`, messages of the type `reel_share` |
 | List saved collections | `private_request("collections/list/")`, with pagination |
@@ -429,7 +429,8 @@ All in `src/instagram_publisher/`: `cli.py` (command dispatch and output), `cli_
 `publisher.py` (posting), `reposter.py` (`repost`),
 `collector.py` (`sync` and `listen`), `submitter.py` (`submit`),
 `collection_client.py` (saved collections and media requests), `collection_sync.py` (saving collection files),
-`instagram_client.py` (aiograpi and error messages), `store.py` (SQLite), `store_schema.py` (tables and upgrade),
+`instagram_client.py` (aiograpi and error messages), `story_viewers.py` (views and likes of a story),
+`store.py` (SQLite), `store_schema.py` (tables and upgrade),
 `account_history.py` (account numbers and `link-history`), `confirmed_login.py` (login that saves the account number),
 `models.py` (typed records and validation of replies), `settings.py` (`.env` values), `constants.py` (limits),
 `app_logger.py` (log), `errors.py` (expected failures).

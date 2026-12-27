@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import urlsplit
 
-from aiograpi.types import Account, DirectThread, Media, Viewer
+from aiograpi.types import Account, DirectThread, Media
 from pydantic import HttpUrl
 
 from instagram_publisher.constants import MEDIA_TYPE_VIDEO
@@ -80,10 +80,6 @@ class FakeApi:
         self.shares.append(("story", media_id))
         return SimpleNamespace(pk=next(self._media_ids))
 
-    async def story_viewers(self, story_pk: str) -> list[Viewer]:
-        self.reads.append("story_viewers")
-        return [Viewer(pk="8", has_liked=True)]
-
     async def user_medias_paginated_v1(self, user_id: int, amount: int) -> tuple[list[Media], str]:
         self.reads.append("user_medias_paginated_v1")
         return [Media.model_construct(pk="2", media_type=1, like_count=5, comment_count=4)], ""
@@ -96,6 +92,9 @@ class FakeApi:
         return []
 
     async def private_request(self, endpoint: str, params: dict[str, str]) -> dict[str, object]:
+        if endpoint.endswith("/list_reel_media_viewer/"):
+            self.reads.append("story_viewers")
+            return {"viewers": [{"user": {"pk": 8}, "has_liked": True}]}
         assert endpoint == "collections/list/"
         assert params["max_id"] == ""
         return {
