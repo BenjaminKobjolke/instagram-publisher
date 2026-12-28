@@ -21,6 +21,7 @@ coding-rules.json
 claude-plans/
 plan/
 tickets/
+feedback/
 graphify-out/
 src/graphify-out/
 code_analysis_results/
