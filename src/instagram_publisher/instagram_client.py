@@ -11,15 +11,8 @@ from typing import Any, TypeVar, assert_never
 
 from aiograpi import Client
 from aiograpi.exceptions import (
-    BadPassword,
-    ChallengeRequired,
     ClientError,
-    ClientThrottledError,
-    FeedbackRequired,
     LoginRequired,
-    PleaseWaitFewMinutes,
-    RateLimitError,
-    TwoFactorRequired,
 )
 from aiograpi.httpx_ext import HTTPError
 from aiograpi.mixins.challenge import ChallengeChoice
@@ -35,13 +28,11 @@ from instagram_publisher.constants import (
     ENV_SESSION_PATH,
     FEED_PAGE_SIZE,
     INBOX_THREADS,
-    LOGIN_COMMAND,
-    MAX_ERROR_CHARS,
     MEDIA_TYPE_VIDEO,
     REEL_SHARE_ITEM,
     REQUEST_DELAY_RANGE,
 )
-from instagram_publisher.errors import InstagramError
+from instagram_publisher.errors import InstagramError, describe_error
 from instagram_publisher.models import (
     AccountIdentity,
     PostKind,
@@ -59,29 +50,8 @@ from instagram_publisher.story_viewers import read_story_counts
 Answer = TypeVar("Answer")
 AskCode = Callable[[str], str]
 
-# The first matching row wins; every other error is described by its type and text.
-ERROR_MESSAGES: tuple[tuple[tuple[type[Exception], ...], str], ...] = (
-    ((TwoFactorRequired,), f"A two-factor code is needed. Run `{LOGIN_COMMAND} --code <code>`"),
-    ((ChallengeRequired,), CHALLENGE_MESSAGE),
-    ((BadPassword,), f"{ENV_IG_PASSWORD} is wrong"),
-    (
-        (PleaseWaitFewMinutes, RateLimitError, ClientThrottledError, FeedbackRequired),
-        "Instagram asks to wait. Try again later",
-    ),
-)
-
 # What aiograpi raises when an answer does not have the shape it expects.
 MALFORMED_ANSWER = (LookupError, TypeError, AttributeError)
-
-
-def _describe(error: Exception) -> str:
-    if isinstance(error, ValidationError):
-        # Its text quotes the rejected input, which can be a private message.
-        return f"Instagram sent an unusable {error.title}: {error.error_count()} validation errors"
-    for types, message in ERROR_MESSAGES:
-        if isinstance(error, types):
-            return message
-    return f"{type(error).__name__}: {str(error)[:MAX_ERROR_CHARS]}"
 
 
 def _challenge_code_handler(ask_code: AskCode | None) -> Callable[..., Awaitable[str]]:
@@ -148,13 +118,15 @@ class InstagramClient:
         return self._account
 
     def post(self, upload: Upload) -> str:
-        """Upload one file and return its media id."""
+        """Upload one file or carousel and return its media id."""
         operation: Coroutine[Any, Any, Any]
         match upload.kind:
             case PostKind.STORY if is_video(upload.path):
                 operation = self.api.video_upload_to_story(upload.path, upload.caption, upload.thumbnail)
             case PostKind.STORY:
                 operation = self.api.photo_upload_to_story(upload.path, upload.caption)
+            case PostKind.POST if upload.items:
+                operation = self.api.album_upload(list(upload.items), upload.caption)
             case PostKind.POST if is_video(upload.path):
                 operation = self.api.clip_upload(upload.path, upload.caption, upload.thumbnail)
             case PostKind.POST:
@@ -186,7 +158,7 @@ class InstagramClient:
         except InstagramError as error:
             problem = str(error)
         if problem:
-            raise InstagramError(f"{problem}. It may be online anyway, so check Instagram before you run repost again")
+            raise InstagramError(f"{problem}. It may be online anyway, so check Instagram before you run publish again")
         AppLogger.info("Shared on Instagram", code=code, kind=kind.value, share_id=share_id)
         return str(media.user.username)
 
@@ -296,4 +268,4 @@ class InstagramClient:
             if isinstance(error, LoginRequired):
                 self._account = None
             # "from None": a traceback of the cause would show response bodies.
-            raise InstagramError(_describe(error)) from None
+            raise InstagramError(describe_error(error)) from None

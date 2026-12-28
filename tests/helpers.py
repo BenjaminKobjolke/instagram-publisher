@@ -15,6 +15,7 @@ TEST_USER_ID = 7
 OTHER_USER_ID = 9
 TEST_ACCOUNT = AccountIdentity(str(TEST_USER_ID), "test_user")
 OTHER_ACCOUNT = AccountIdentity(str(OTHER_USER_ID), "other_user")
+REEL = "https://www.instagram.com/reel/DhHpkwuNMXD/"
 
 # Saved collections and their posts, as CollectionClient returns them.
 RECIPES = SavedCollection("10", "Recipes")

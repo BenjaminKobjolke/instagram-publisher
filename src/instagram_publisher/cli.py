@@ -21,9 +21,9 @@ from instagram_publisher.collector import Collector
 from instagram_publisher.constants import ENV_STATISTICS_API_KEY, ENV_STATISTICS_API_URL
 from instagram_publisher.errors import AppError, ConfigError
 from instagram_publisher.instagram_client import InstagramClient
-from instagram_publisher.models import PostKind, RepostKind, SelectedFile
+from instagram_publisher.models import PostKind, RepostKind, SelectedFile, UploadType
 from instagram_publisher.publisher import Publisher
-from instagram_publisher.reposter import Reposter, post_code
+from instagram_publisher.reposter import Reposter, is_link, post_code
 from instagram_publisher.settings import DEFAULT_LOG_LEVEL, ENV_FILE, Settings
 from instagram_publisher.store import PostStore
 from instagram_publisher.submitter import Submitter
@@ -107,7 +107,7 @@ def _print_selection(selection: Iterable[SelectedFile], dry_run: bool = False, a
 
 
 def _publish(publisher: Publisher, args: argparse.Namespace) -> int:
-    source = args.path, PostKind(args.kind), args.caption or ""
+    source = Path(args.source), UploadType(args.kind), args.caption or ""
     if args.dry_run:
         _print_selection(publisher.select(*source), dry_run=True, again=args.again)
         return EXIT_OK
@@ -200,9 +200,9 @@ def _run(args: argparse.Namespace, settings: Settings) -> int:
             if args.command == Command.LOGIN:
                 return _login(client, store, args.code)
             if args.command == Command.PUBLISH:
+                if args.kind == RepostKind.REPOST or is_link(args.source):
+                    return _repost(Reposter(client, store, settings), args)
                 return _publish(Publisher(client, store, settings), args)
-            if args.command == Command.REPOST:
-                return _repost(Reposter(client, store, settings), args)
             if args.command == Command.SYNC:
                 return _sync(Collector(client, store, settings), submitter)
             if args.command == Command.STATS:

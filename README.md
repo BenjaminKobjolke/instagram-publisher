@@ -1,6 +1,6 @@
 # Instagram Publisher
 
-Command line tool that posts images and videos to Instagram, as stories or to the feed, and records follower totals,
+Command line tool that posts images and videos to Instagram, as stories, Reels, photos or carousels, and records follower totals,
 views, likes and replies in a local SQLite file. It can also share existing posts, download photos, videos and captions from your
 saved collections, and submit the recorded numbers to statistics-api, which feeds the statistics dashboard.
 The sibling tool for WhatsApp status is [WhatsApp Publisher](https://github.com/BenjaminKobjolke/whatsapp-publisher).
@@ -43,7 +43,7 @@ Python packages: `aiograpi`, `pydantic`, `python-dotenv`.
 3. Run `start.bat login`. With two-factor authentication, run `start.bat login --code <code>`.
 
 **Another account:** change `IG_USERNAME`, `IG_PASSWORD` and `SESSION_PATH`. If the saved session belongs to another
-account than `IG_USERNAME`, `login`, `publish`, `repost`, `sync-collections` and `sync` stop with an error that names
+account than `IG_USERNAME`, `login`, `publish`, `sync-collections` and `sync` stop with an error that names
 the session file and leave it unchanged. `listen` logs that error every round and reads nothing.
 
 **Renamed account:** update `IG_USERNAME` and run `start.bat login` once. Keep `SESSION_PATH`, the saved session stays
@@ -57,13 +57,15 @@ valid. Earlier posts stay with the account, because the tool stores Instagram's 
 ```bat
 start.bat login
 start.bat link-history --from OLD_NAME
-start.bat publish "D:\path\to\media" --dry-run
-start.bat publish "D:\path\to\media"
-start.bat publish "D:\path\to\media\beach.jpg" --as post --caption "At the beach"
-start.bat repost "https://www.instagram.com/reel/DhHpkwuNMXD/" --dry-run
-start.bat repost "https://www.instagram.com/reel/DhHpkwuNMXD/"
-start.bat repost "https://www.instagram.com/reel/DhHpkwuNMXD/" --as story
-start.bat repost "D:\path\to\media\Video by jamesclear [DhHpkwuNMXD].mp4"
+start.bat publish "D:\path\to\media" --as story --dry-run
+start.bat publish "D:\path\to\media" --as story
+start.bat publish "D:\path\to\media\surfing.mp4" --as reel --caption "At the beach"
+start.bat publish "D:\path\to\media\beach.jpg" --as photo --caption "At the beach"
+start.bat publish "D:\path\to\holiday photos" --as carousel --caption "At the beach"
+start.bat publish "https://www.instagram.com/reel/DhHpkwuNMXD/" --as repost --dry-run
+start.bat publish "https://www.instagram.com/reel/DhHpkwuNMXD/" --as repost
+start.bat publish "https://www.instagram.com/reel/DhHpkwuNMXD/" --as story
+start.bat publish "D:\path\to\media\Video by jamesclear [DhHpkwuNMXD].mp4" --as repost
 start.bat sync-collections "D:\path\to\saved collections"
 start.bat sync
 start.bat listen
@@ -76,14 +78,28 @@ start.bat submit
 |---|---|
 | `login` | Logs in, saves the session and the account number, and prints `logged in as <name>`. `--code <code>` passes a two-factor code. If Instagram sends a code by SMS or email, the command asks for it. No other command ever prompts. |
 | `link-history --from OLD_NAME` | Shows which old posts would be linked to the account in `IG_USERNAME`. `--apply` links them. Does not contact Instagram. |
-| `publish <path>` | Posts a single jpg, jpeg, png or mp4 file, or all of them in a folder one after another, in filename order. Without options they become stories. `--as post` posts to the feed instead, where videos become Reels. `--caption <text>` sets the text of feed posts. Stops if a file was already posted the same way earlier; `--again` posts it anyway. `--dry-run` only lists the files and does not contact Instagram. |
-| `repost <link or file>` | Shares an existing post or Reel of any account, with its author credited. Files from `sync-collections` or yt-dlp identify the original post by the ID in brackets at the end of the file name. Without options it is reposted, like with the Repost button in the app. `--as story` shows it in your story instead. If this tool already shared the post the same way, the command stops; `--again` shares it anyway. `--dry-run` only checks the link or file name and does not contact Instagram. |
+| `publish <source> --as <type>` | Posts a single jpg, jpeg, png or mp4 file, or all of them in a folder one after another, in filename order. Can also share an existing post. `--as` is required, see [Types](#types). `--caption <text>` sets the text of Reels, photos and carousels. Stops if a file was already posted the same way earlier, or if this tool already shared the post the same way; `--again` does it anyway. `--dry-run` only checks the source and does not contact Instagram. |
 | `sync-collections <path> [--limit N]` | Downloads photos, videos and captions from one saved collection per run. It attempts up to five missing posts by default and prints each saved media file followed by the collection's totals. |
 | `sync` | Reads the follower total, even without posts. Updates views, likes and replies for stories from the last 24 hours and feed posts from the last 30 days. Submits once if configured. |
 | `listen` | Updates the same numbers every 15 minutes until you press Ctrl-C. Submits to statistics-api every hour if configured. |
 | `stats` | Runs the same refresh and optional submission as `sync`, then shows followers and posts for `IG_USERNAME`, oldest post first. |
 | `stats --offline` | Shows the saved report for the confirmed account without contacting Instagram or statistics-api. |
 | `submit` | Sends 30 UTC days of saved follower totals, engagement, posts and reposts from SQLite without contacting Instagram. |
+
+### Types
+
+| `--as` | Source | Result |
+|---|---|---|
+| `reel` | Video, or folder of videos | One Reel per video |
+| `photo` | Image, or folder of images | One photo in the feed per image |
+| `carousel` | Folder with 2 to 20 images | One post in the feed with all images, in filename order |
+| `story` | Image, video, or folder of both | One story per file |
+| `story` | Link to a post or Reel | Shows that post in your story, with its author credited |
+| `repost` | Link to a post or Reel, or a file from `sync-collections` or yt-dlp | Reposts the original, like with the Repost button in the app. A file identifies it by the ID in brackets at the end of its name. |
+
+If a file does not match the type, such as an image with `--as reel`, `publish` names all such files and posts nothing.
+
+**A downloaded file with `--as story` is uploaded as your own story.** To share the original with its author credited, pass the link.
 
 `Last updated` shows the local time of the last successful follower reading. A failed refresh or submission
 leaves saved data available. Online `stats` warns, shows the available report and exits with code 1.
@@ -99,12 +115,12 @@ difference. While the earlier post counts as live, the file is skipped: 24 hours
 that, `publish` names the file with the date of the earlier post and posts nothing. Add `--again` to post it once more, or
 use `--dry-run` to check first. Stories and feed posts are compared separately.
 
-**Delete everything from the `?` on before you pass a link to `repost`.** Windows cuts the command at an `&` in the link,
+**Delete everything from the `?` on before you pass a link to `publish`.** Windows cuts the command at an `&` in the link,
 even in quotes, and runs the rest as another command. The post would be shared, but the command would look failed.
 
-If sharing fails, check in Instagram whether the post was shared before you run `repost` again. Shared posts do not appear
-in `stats`. The dashboard shows what was reposted and when, but no views, likes or replies, and nothing that was shared
-with `--as story`.
+If sharing fails, check in Instagram whether the post was shared before you run `publish` again. Shared posts do not appear
+in `stats`. The dashboard shows what was reposted and when, but no views, likes or replies, and no post that was shared
+in your story.
 
 In `stats`, `- views` means that Instagram provides no views, as for photos in the feed, and `not synced yet` means that
 nothing was read so far. Emoji-only replies to stories are shown, other replies are only counted.
@@ -127,7 +143,7 @@ See the [publishing guide](docs/PUBLISHING.md#downloading-saved-collections) for
 ## Linking old posts
 
 Needed once, and only if your database is from a version that did not store the account number. Until then, `publish`
-(also with `--dry-run`), `repost`, `sync`, online `stats`, `listen` and `submit` stop with an error that lists the names to link, or log
+(also with `--dry-run`), `sync`, online `stats`, `listen` and `submit` stop with an error that lists the names to link, or log
 it. This keeps the tool from posting files twice.
 
 1. Set `IG_USERNAME` to the current name of the account and run `start.bat login`.
@@ -141,8 +157,9 @@ Details: [docs/PUBLISHING.md](docs/PUBLISHING.md#accounts-and-renames).
 
 ## Captions
 
-Only feed posts have a caption. A UTF-8 text file with the same name next to a file, such as `beach.txt` for
-`beach.jpg`, replaces the text of `--caption`. `--caption` without `--as post` is an error.
+Only Reels, photos and carousels have a caption. A UTF-8 text file with the same name next to a file, such as `beach.txt` for
+`beach.jpg`, replaces the text of `--caption`. A carousel uses the text file of its first image.
+`--caption` with `--as story` or `--as repost` is an error.
 
 ## Statistics API (optional)
 
@@ -172,14 +189,15 @@ Details: [docs/STATISTICS_API.md](docs/STATISTICS_API.md).
 
 - A file can have at most 100 MB. Larger videos are shrunk automatically, larger images are rejected. The original stays
   unchanged.
-- A story video can last at most 60 seconds, a feed video at most 15 minutes. Longer ones are rejected, not split.
+- A story video can last at most 60 seconds, a Reel at most 15 minutes. Longer ones are rejected, not split.
+- A carousel can have 2 to 20 images and no videos.
 - A caption can have at most 2200 characters.
 - If one file cannot be posted, `publish` names it and posts nothing.
 - A file that was exported or compressed again counts as new, and posts made in the app are not known to the tool.
 - Feed posts are updated only while they are among the 30 newest posts of the account.
 - Story replies are searched only in the 20 newest chats and the 20 newest message requests.
 
-The size and the two durations are assumed and not yet confirmed by a real upload.
+The file size, the two durations and the 20 images are assumed and not yet confirmed by a real upload.
 
 Exit codes: 0 success, 1 failure, 2 invalid arguments, 130 interrupted. Ctrl-C is the normal end of `listen`, which then
 exits with 0.

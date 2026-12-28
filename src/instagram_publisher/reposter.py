@@ -28,6 +28,10 @@ def downloaded_code(path: Path) -> str | None:
     return match[1] if match else None
 
 
+def is_link(source: str) -> bool:
+    return source.lower().startswith(("http://", "https://"))
+
+
 def post_code(source: str) -> str:
     """Read the short code from the link of a post or Reel, or from the name of a file that yt-dlp downloaded."""
     path = Path(source)
@@ -74,6 +78,6 @@ class Reposter:
         except sqlite3.Error as error:
             raise PublishError(
                 f"{code} was {kind.past_tense}, but the tool could not remember it: {error}. "
-                "Running repost again shares it a second time"
+                "Running publish again shares it a second time"
             ) from error
         return author

@@ -1,5 +1,6 @@
-"""Post a single image or video, or those of a folder in filename order, as stories or feed posts."""
+"""Post images and videos as stories, Reels or photos in filename order, or a folder of images as one carousel."""
 
+import hashlib
 import tempfile
 import time
 from collections.abc import Callable, Iterable, Iterator, Sequence
@@ -24,10 +25,17 @@ from publisher_library import (
 
 from instagram_publisher.app_logger import AppLogger
 from instagram_publisher.confirmed_login import log_in
-from instagram_publisher.constants import CAPTION_SUFFIX, MAX_CAPTION_CHARS, MAX_FILE_BYTES, MAX_VIDEO_SHORT_SIDE_PX
+from instagram_publisher.constants import (
+    CAPTION_SUFFIX,
+    CAROUSEL_MAX_ITEMS,
+    CAROUSEL_MIN_ITEMS,
+    MAX_CAPTION_CHARS,
+    MAX_FILE_BYTES,
+    MAX_VIDEO_SHORT_SIDE_PX,
+)
 from instagram_publisher.errors import InstagramError, PublishError
 from instagram_publisher.instagram_client import InstagramClient
-from instagram_publisher.models import AccountIdentity, Post, PostKind, SelectedFile, Upload
+from instagram_publisher.models import AccountIdentity, Post, PostKind, SelectedFile, Upload, UploadType
 from instagram_publisher.settings import Settings
 from instagram_publisher.store import PostStore
 
@@ -43,10 +51,13 @@ def _check_video(path: Path, kind: PostKind) -> None:
         )
 
 
-def _check_media(path: Path, kind: PostKind) -> None:
+def _check_media(path: Path, upload_type: UploadType) -> None:
     check_format(path)
+    needs_video = upload_type is UploadType.REEL
+    if upload_type is not UploadType.STORY and is_video(path) is not needs_video:
+        raise PublishError(f"{path.name}: a {upload_type.value} needs {'a video' if needs_video else 'an image'}")
     if is_video(path):
-        _check_video(path, kind)
+        _check_video(path, upload_type.kind)
     else:
         check_size(path, MAX_FILE_BYTES)
 
@@ -67,20 +78,37 @@ def _read_caption(path: Path, kind: PostKind, fallback: str) -> str:
     return caption
 
 
-def _validate_files(paths: Iterable[Path], kind: PostKind, fallback: str) -> dict[Path, str]:
+def _validate_files(paths: Sequence[Path], upload_type: UploadType, fallback: str) -> dict[Path, str]:
     """Return the caption of each file; raise when any file cannot be posted, naming all of them."""
 
     def check(path: Path) -> str:
-        _check_media(path, kind)
-        return _read_caption(path, kind, fallback)
+        _check_media(path, upload_type)
+        if upload_type is UploadType.CAROUSEL and path != paths[0]:
+            return ""  # a carousel has one caption, that of its first image
+        return _read_caption(path, upload_type.kind, fallback)
 
     return check_files(paths, check)
 
 
+def _carousel(folder: Path, captions: dict[Path, str]) -> SelectedFile:
+    """Combine the images of the folder; the first one has the caption, as in the files of sync-collections."""
+    if not CAROUSEL_MIN_ITEMS <= len(captions) <= CAROUSEL_MAX_ITEMS:
+        raise PublishError(
+            f"{folder.name}: a carousel needs {CAROUSEL_MIN_ITEMS} to {CAROUSEL_MAX_ITEMS} images, "
+            f"found {len(captions)}"
+        )
+    items = tuple(captions)
+    sha256 = hashlib.sha256("".join(map(hash_file, items)).encode()).hexdigest()
+    return SelectedFile(
+        folder, sha256, UploadType.CAROUSEL.kind, captions[items[0]], False, needs_shrinking=False, items=items
+    )
+
+
 def _prepare_upload(file: SelectedFile, folder: Path) -> Upload:
     """Write the shrunk copy and the thumbnail that a video needs to folder."""
-    if not is_video(file.path):
-        return Upload(file.path, file.kind, file.caption, None)
+    # items first: the name of a carousel's folder can look like a video.
+    if file.items or not is_video(file.path):
+        return Upload(file.path, file.kind, file.caption, None, file.items)
     video = file.path
     if file.needs_shrinking:
         video = folder / file.path.name
@@ -102,22 +130,25 @@ class Publisher:
         self._store = store
         self._settings = settings
 
-    def select(self, source: Path, kind: PostKind, caption: str = "") -> list[SelectedFile]:
+    def select(self, source: Path, upload_type: UploadType, caption: str = "") -> list[SelectedFile]:
         """List the files like read_files and mark those that were already posted, without contacting Instagram."""
         account = self._store.history.resolve(self._settings.username)
-        return self._mark_posted(self.read_files(source, kind, caption), account)
+        return self._mark_posted(self.read_files(source, upload_type, caption), account)
 
-    def read_files(self, source: Path, kind: PostKind, caption: str = "") -> list[SelectedFile]:
+    def read_files(self, source: Path, upload_type: UploadType, caption: str = "") -> list[SelectedFile]:
         """List the file, or the files of the folder in posting order; none is marked as already posted.
 
+        A carousel is one entry for the whole folder.
         A text file next to a feed post's file replaces the given caption; stories have none.
         """
-        captions = _validate_files(list_media(source, {CAPTION_SUFFIX}), kind, caption)
+        captions = _validate_files(list_media(source, {CAPTION_SUFFIX}), upload_type, caption)
+        if upload_type is UploadType.CAROUSEL:
+            return [_carousel(source.resolve(), captions)]
         files = []
         for path, text in captions.items():
             # Images above the limit were rejected, so only videos can be too large here.
             needs_shrinking = path.stat().st_size > MAX_FILE_BYTES
-            files.append(SelectedFile(path, hash_file(path), kind, text, False, needs_shrinking))
+            files.append(SelectedFile(path, hash_file(path), upload_type.kind, text, False, needs_shrinking))
         return files
 
     def _mark_posted(self, files: Iterable[SelectedFile], account: AccountIdentity | None) -> list[SelectedFile]:

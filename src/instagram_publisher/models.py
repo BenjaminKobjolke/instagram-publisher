@@ -43,6 +43,26 @@ class PostKind(StrEnum):
                 assert_never(unexpected)
 
 
+class UploadType(StrEnum):
+    """What publish makes out of local files."""
+
+    REEL = "reel"
+    STORY = "story"
+    PHOTO = "photo"
+    CAROUSEL = "carousel"
+
+    @property
+    def kind(self) -> PostKind:
+        """The kind under which the result is stored, counted and submitted."""
+        match self:
+            case UploadType.STORY:
+                return PostKind.STORY
+            case UploadType.REEL | UploadType.PHOTO | UploadType.CAROUSEL:
+                return PostKind.POST
+            case unexpected:
+                assert_never(unexpected)
+
+
 class RepostKind(StrEnum):
     """How an existing post is shared."""
 
@@ -98,6 +118,7 @@ class SelectedFile:
     already_posted: bool
     needs_shrinking: bool
     expired_post_at: int | None = None  # set when the file was posted before, but is no longer online
+    items: tuple[Path, ...] = ()  # the images of a carousel in order; path is their folder
 
 
 @dataclass(frozen=True)
@@ -106,6 +127,7 @@ class Upload:
     kind: PostKind
     caption: str
     thumbnail: Path | None
+    items: tuple[Path, ...] = ()  # as in SelectedFile
 
 
 @dataclass(frozen=True)

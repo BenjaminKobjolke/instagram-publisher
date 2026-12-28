@@ -10,6 +10,10 @@ MAX_FILE_BYTES = 100 * 1024 * 1024
 STORY_MAX_VIDEO_SECONDS = 60
 POST_MAX_VIDEO_SECONDS = 15 * 60
 
+CAROUSEL_MIN_ITEMS = 2
+# Assumed: the limit of the app, not confirmed by a real upload yet.
+CAROUSEL_MAX_ITEMS = 20
+
 # Instagram shows at most 1080 pixels.
 MAX_VIDEO_SHORT_SIDE_PX = 1080
 

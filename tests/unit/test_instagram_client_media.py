@@ -42,8 +42,9 @@ def test_rejects_invalid_follower_totals(client: InstagramClient, api: MagicMock
         (Upload(VIDEO, PostKind.STORY, "", THUMBNAIL), "video_upload_to_story", (VIDEO, "", THUMBNAIL)),
         (Upload(IMAGE, PostKind.POST, "words", None), "photo_upload", (IMAGE, "words")),
         (Upload(VIDEO, PostKind.POST, "words", THUMBNAIL), "clip_upload", (VIDEO, "words", THUMBNAIL)),
+        (Upload(Path("a"), PostKind.POST, "words", None, (IMAGE, IMAGE)), "album_upload", ([IMAGE, IMAGE], "words")),
     ],
-    ids=["story-image", "story-video", "post-image", "post-video"],
+    ids=["story-image", "story-video", "post-image", "post-video", "carousel"],
 )
 def test_post_picks_the_upload(
     upload: Upload, method: str, arguments: tuple[object, ...], client: InstagramClient, api: MagicMock
@@ -146,7 +147,7 @@ def test_unclear_repost_advises_to_check_instagram(
     kind: RepostKind, method: str, result: dict[str, object], client: InstagramClient, api: MagicMock
 ) -> None:
     getattr(api, method).configure_mock(**result)
-    with pytest.raises(InstagramError, match="may be online anyway, so check Instagram before you run repost again"):
+    with pytest.raises(InstagramError, match="may be online anyway, so check Instagram before you run publish again"):
         client.repost("CODE", kind)
     getattr(api, method).assert_awaited_once()
 

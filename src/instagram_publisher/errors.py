@@ -1,8 +1,31 @@
 """Expected failures; the CLI turns them into exit code 1."""
 
+from aiograpi.exceptions import (
+    BadPassword,
+    ChallengeRequired,
+    ClientThrottledError,
+    FeedbackRequired,
+    PleaseWaitFewMinutes,
+    RateLimitError,
+    TwoFactorRequired,
+)
 from publisher_library import AppError, PublishError
+from pydantic import ValidationError
 
-__all__ = ["AppError", "ConfigError", "InstagramError", "PublishError", "SubmitError"]
+from instagram_publisher.constants import CHALLENGE_MESSAGE, ENV_IG_PASSWORD, LOGIN_COMMAND, MAX_ERROR_CHARS
+
+__all__ = ["AppError", "ConfigError", "InstagramError", "PublishError", "SubmitError", "describe_error"]
+
+# The first matching row wins; every other error is described by its type and text.
+ERROR_MESSAGES: tuple[tuple[tuple[type[Exception], ...], str], ...] = (
+    ((TwoFactorRequired,), f"A two-factor code is needed. Run `{LOGIN_COMMAND} --code <code>`"),
+    ((ChallengeRequired,), CHALLENGE_MESSAGE),
+    ((BadPassword,), f"{ENV_IG_PASSWORD} is wrong"),
+    (
+        (PleaseWaitFewMinutes, RateLimitError, ClientThrottledError, FeedbackRequired),
+        "Instagram asks to wait. Try again later",
+    ),
+)
 
 
 class ConfigError(AppError):
@@ -15,3 +38,14 @@ class InstagramError(AppError):
 
 class SubmitError(AppError):
     """The statistics API did not store the run."""
+
+
+def describe_error(error: Exception) -> str:
+    """Say what an exception of aiograpi means, without private data."""
+    if isinstance(error, ValidationError):
+        # Its text quotes the rejected input, which can be a private message.
+        return f"Instagram sent an unusable {error.title}: {error.error_count()} validation errors"
+    for types, message in ERROR_MESSAGES:
+        if isinstance(error, types):
+            return message
+    return f"{type(error).__name__}: {str(error)[:MAX_ERROR_CHARS]}"

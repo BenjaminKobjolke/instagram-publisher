@@ -49,5 +49,5 @@ def test_collection_sync_rotates_and_resumes_then_repost_dry_run(
         "https://example.test/dessert.mp4",
     ]
 
-    assert run("repost", str(downloaded), "--dry-run") == ["repost  DhHpkwuNMXD"]
+    assert run("publish", str(downloaded), "--as", "repost", "--dry-run") == ["repost  DhHpkwuNMXD"]
     assert api.shares == []

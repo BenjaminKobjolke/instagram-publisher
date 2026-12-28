@@ -9,7 +9,7 @@ from publisher_library import make_thumbnail
 
 from instagram_publisher.app_logger import AppLogger
 from instagram_publisher.errors import AppError, InstagramError, PublishError
-from instagram_publisher.models import PostKind, SelectedFile, Upload
+from instagram_publisher.models import PostKind, SelectedFile, Upload, UploadType
 from instagram_publisher.publisher import Publisher
 from instagram_publisher.settings import Settings
 from instagram_publisher.store import PostStore
@@ -36,7 +36,7 @@ def test_publish_records_in_order_and_rerun_skips(
 ) -> None:
     make_files(images, "2.jpg", "1.jpg")
     before = int(time.time())
-    posts = list(publisher.publish(publisher.select(images, PostKind.STORY)))
+    posts = list(publisher.publish(publisher.select(images, UploadType.STORY)))
     assert [entry.post for entry in store.stats()] == posts
     assert [post.media_id for post in posts] == ["ID-story-1.jpg", "ID-story-2.jpg"]
     assert all(
@@ -45,7 +45,7 @@ def test_publish_records_in_order_and_rerun_skips(
     )
     assert client.mock_calls[0] == call.login()
 
-    assert list(publisher.publish(publisher.select(images, PostKind.STORY))) == []
+    assert list(publisher.publish(publisher.select(images, UploadType.STORY))) == []
     assert client.post.call_count == 2
 
 
@@ -53,8 +53,8 @@ def test_same_file_is_posted_once_per_kind(
     publisher: Publisher, client: MagicMock, store: PostStore, images: Path
 ) -> None:
     make_files(images, "1.jpg")
-    for kind in (PostKind.STORY, PostKind.POST, PostKind.STORY, PostKind.POST):
-        list(publisher.publish(publisher.select(images, kind, "hello")))
+    for upload_type in (UploadType.STORY, UploadType.PHOTO) * 2:
+        list(publisher.publish(publisher.select(images, upload_type, "hello")))
     path = images / "1.jpg"
     assert client.post.mock_calls == [
         call(Upload(path, PostKind.STORY, "", None)),
@@ -80,7 +80,7 @@ def test_videos_are_posted_with_a_thumbnail_and_oversized_ones_as_a_shrunk_copy(
         return f"ID-{upload.path.name}"
 
     client.post.side_effect = post
-    posts = list(publisher.publish(publisher.select(images, PostKind.STORY)))
+    posts = list(publisher.publish(publisher.select(images, UploadType.STORY)))
 
     assert sent == [("1.jpg", b"image", None), ("2.MP4", b"tiny", b"tiny"), ("4.mp4", b"small", b"small")]
     assert len(temporary) == 3
@@ -119,7 +119,7 @@ def test_failed_preparation_posts_nothing(
 
     {"shrink": shrink, "thumbnail": thumbnail}[failing_step].side_effect = fail_second
     with pytest.raises(PublishError, match="ffmpeg failed"):
-        list(publisher.publish(publisher.select(images, PostKind.STORY)))
+        list(publisher.publish(publisher.select(images, UploadType.STORY)))
     client.post.assert_not_called()
     assert store.stats() == []
     assert not targets[0].exists()
@@ -131,7 +131,7 @@ def test_failed_login_posts_nothing(
     (images / "1.mp4").write_bytes(b"original")
     client.login.side_effect = InstagramError("wrong password")
     with pytest.raises(InstagramError, match="wrong password"):
-        list(publisher.publish(publisher.select(images, PostKind.STORY)))
+        list(publisher.publish(publisher.select(images, UploadType.STORY)))
     client.post.assert_not_called()
     shrink.assert_not_called()
 
@@ -142,13 +142,13 @@ def test_failure_stops_without_retry_and_keeps_earlier_posts(
     make_files(images, "1.jpg", "2.jpg", "3.jpg")
     client.post.side_effect = ["ID1", InstagramError("timeout"), "ID3"]
     with pytest.raises(PublishError) as error:
-        list(publisher.publish(publisher.select(images, PostKind.STORY)))
+        list(publisher.publish(publisher.select(images, UploadType.STORY)))
     assert str(error.value) == (
         "Stopped at 2.jpg: timeout. The file may be online anyway, so check Instagram before you run publish again."
     )
     assert client.post.call_count == 2
     assert [entry.post.media_id for entry in store.stats()] == ["ID1"]
-    assert [item.already_posted for item in publisher.select(images, PostKind.STORY)] == [True, False, False]
+    assert [item.already_posted for item in publisher.select(images, UploadType.STORY)] == [True, False, False]
 
 
 def test_publish_recalculates_both_flags_for_the_confirmed_account(
@@ -161,7 +161,7 @@ def test_publish_recalculates_both_flags_for_the_confirmed_account(
     now = int(time.time())
     for media_id, account, content in (("A", OTHER_ACCOUNT, b"theirs"), ("B", TEST_ACCOUNT, b"ours")):
         store.add_post(make_post(media_id, account, sha256=hashlib.sha256(content).hexdigest(), posted_at=now))
-    selection = publisher.select(images, PostKind.STORY)
+    selection = publisher.select(images, UploadType.STORY)
     assert [file.already_posted for file in selection] == [True, False, True]
 
     reported: list[SelectedFile] = []
@@ -179,7 +179,7 @@ def test_publish_after_a_rename_needs_no_earlier_login(
     renamed = replace(TEST_ACCOUNT, username="new_name")
     client.verified_account = renamed
     publisher = Publisher(client, store, replace(settings, username="new_name"))
-    files = publisher.read_files(images, PostKind.STORY)
+    files = publisher.read_files(images, UploadType.STORY)
     store.add_post(make_post(sha256=files[0].sha256, posted_at=int(time.time())))
     (post,) = publisher.publish(files)
     assert (Path(post.file_path).name, post.account, post.account_id) == ("2.jpg", "new_name", "7")
@@ -191,7 +191,7 @@ def test_unlinked_posts_stop_publish_before_the_login(
     publisher: Publisher, client: MagicMock, store: PostStore, images: Path, tmp_path: Path
 ) -> None:
     make_files(images, "1.jpg")
-    files = publisher.read_files(images, PostKind.STORY)
+    files = publisher.read_files(images, UploadType.STORY)
     store.add_post(make_post())
     run_sql(tmp_path / "store.sqlite3", UNLINK_POSTS)
     with pytest.raises(AppError, match="'test_user'.*link-history"):
@@ -215,7 +215,7 @@ def test_expired_post_of_the_confirmed_account_stops_the_whole_run(
     publisher: Publisher, client: MagicMock, store: PostStore, mixed: Path, shrink: MagicMock, thumbnail: MagicMock
 ) -> None:
     # The files are not marked yet: only the login tells whose posts count.
-    files = publisher.read_files(mixed, PostKind.STORY)
+    files = publisher.read_files(mixed, UploadType.STORY)
     reported: list[SelectedFile] = []
     with pytest.raises(PublishError, match=r"^Nothing was posted\. Already posted before: 3\.mp4 on [^;]*--again"):
         list(publisher.publish(files, reported.extend))
@@ -229,14 +229,14 @@ def test_expired_post_of_the_confirmed_account_stops_the_whole_run(
 
 def test_repeat_of_another_account_does_not_stop_the_run(publisher: Publisher, store: PostStore, images: Path) -> None:
     make_files(images, "1.jpg")
-    selection = [replace(file, expired_post_at=1) for file in publisher.read_files(images, PostKind.STORY)]
+    selection = [replace(file, expired_post_at=1) for file in publisher.read_files(images, UploadType.STORY)]
     store.add_post(make_post("theirs", OTHER_ACCOUNT, sha256=selection[0].sha256, posted_at=1))
     assert len(list(publisher.publish(selection))) == 1
 
 
 @pytest.mark.usefixtures("shrink", "thumbnail")
 def test_again_posts_expired_files_but_no_live_ones(publisher: Publisher, client: MagicMock, mixed: Path) -> None:
-    files = publisher.read_files(mixed, PostKind.STORY)
+    files = publisher.read_files(mixed, UploadType.STORY)
     client.post.side_effect = ["ID1", InstagramError("timeout"), "ID3"]
     with pytest.raises(PublishError, match=r"Stopped at 3\.mp4"):
         list(publisher.publish(files, again=True))

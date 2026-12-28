@@ -30,6 +30,7 @@ class FakeApi:
         self.logins = 0
         self.reads: list[str] = []
         self.uploads: list[tuple[str, str, str]] = []
+        self.albums: list[list[str]] = []
         self.shares: list[tuple[str, str]] = []
         self.downloads: list[str] = []
         self.collection_pages: list[tuple[str, str]] = []
@@ -69,6 +70,10 @@ class FakeApi:
 
     async def clip_upload(self, path: Path, caption: str, thumbnail: Path) -> SimpleNamespace:
         return self._upload("clip", path, caption)
+
+    async def album_upload(self, paths: list[Path], caption: str) -> SimpleNamespace:
+        self.albums.append([path.name for path in paths])
+        return self._upload("album", paths[0].parent, caption)
 
     def media_pk_from_code(self, code: str) -> str:
         return {_SAVED_POST_CODE: "123"}[code]

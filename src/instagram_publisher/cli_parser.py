@@ -6,7 +6,8 @@ from enum import StrEnum
 from pathlib import Path
 
 from instagram_publisher.constants import COLLECTION_POSTS_PER_RUN, ENV_IG_USERNAME, POLL_SECONDS
-from instagram_publisher.models import PostKind, RepostKind
+from instagram_publisher.models import RepostKind, UploadType
+from instagram_publisher.reposter import is_link
 
 
 class Command(StrEnum):
@@ -14,7 +15,6 @@ class Command(StrEnum):
     LOGIN = "login"
     LINK_HISTORY = "link-history"
     PUBLISH = "publish"
-    REPOST = "repost"
     SYNC_COLLECTIONS = "sync-collections"
     SYNC = "sync"
     LISTEN = "listen"
@@ -58,36 +58,27 @@ def create_argument_parser() -> argparse.ArgumentParser:
         "--from", dest="source", metavar="OLD_NAME", required=True, help="name the posts are stored under"
     )
     link.add_argument("--apply", action="store_true", help="link the posts")
-    publish = commands.add_parser(Command.PUBLISH, help="post one image or video, or all of a folder in filename order")
-    publish.add_argument("path", type=Path, help="file or folder")
+    publish = commands.add_parser(Command.PUBLISH, help="post images and videos, or share an existing post or Reel")
     publish.add_argument(
-        "--as",
-        dest="kind",
-        choices=[kind.value for kind in PostKind],
-        default=PostKind.STORY.value,
-        help="post as stories (default) or to the feed, where videos become Reels",
-    )
-    publish.add_argument(
-        "--caption", help="text for --as post; a text file with the same name next to a file replaces it"
-    )
-    publish.add_argument("--dry-run", action="store_true", help="list the files without contacting Instagram")
-    publish.add_argument("--again", action="store_true", help="post files even if they were posted before and expired")
-    repost = commands.add_parser(Command.REPOST, help="share an existing post or Reel of any account")
-    repost.add_argument(
         "source",
-        help="link to the post or Reel without the query string, or a file saved by sync-collections or yt-dlp",
+        help="file, or folder to post in filename order. For story and repost also a link to a post or Reel "
+        "without the query string; for repost also a file saved by sync-collections or yt-dlp",
     )
-    repost.add_argument(
+    publish.add_argument(
         "--as",
         dest="kind",
-        choices=[kind.value for kind in RepostKind],
-        default=RepostKind.REPOST.value,
-        help="repost it like the button in the app (default) or show it in your story",
+        choices=[*(upload_type.value for upload_type in UploadType), RepostKind.REPOST.value],
+        required=True,
+        help="reel: videos; story: images, videos or a link; photo: images; "
+        "carousel: a folder of images as one post; repost: like the button in the app",
     )
-    repost.add_argument(
-        "--dry-run", action="store_true", help="check the link or file name without contacting Instagram"
+    publish.add_argument(
+        "--caption", help="text for reel, photo or carousel; a text file with the same name next to a file replaces it"
     )
-    repost.add_argument("--again", action="store_true", help="share it even if this tool already did")
+    publish.add_argument("--dry-run", action="store_true", help="check the source without contacting Instagram")
+    publish.add_argument(
+        "--again", action="store_true", help="post files whose earlier post expired, or share a post again"
+    )
     sync_collections = commands.add_parser(
         Command.SYNC_COLLECTIONS,
         help="download missing posts from one saved collection per run",
@@ -115,6 +106,9 @@ def create_argument_parser() -> argparse.ArgumentParser:
 def parse_arguments(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = create_argument_parser()
     args = parser.parse_args(argv)
-    if args.command == Command.PUBLISH and args.kind == PostKind.STORY and args.caption is not None:
-        parser.error("--caption needs --as post, stories have no caption")
+    if args.command == Command.PUBLISH:
+        if is_link(args.source) and args.kind not in list(RepostKind):
+            parser.error(f"--as {args.kind} needs a file or folder, not a link")
+        if args.caption is not None and args.kind in list(RepostKind):
+            parser.error("--caption needs --as reel, photo or carousel")
     return args

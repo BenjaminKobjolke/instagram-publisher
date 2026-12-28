@@ -62,10 +62,11 @@ The API accepts 60 submissions per hour per network address, shared with all oth
 - `posts` holds the posts published in these days, with their latest totals. A post that was never synced is left out.
 - `posts` also holds the reposts of these days, without a sync. They only show what was shared and when: `file_name` is
   the short code, `file_path` the link of the original, `views` is null, and `likes` and `replies` are 0, which means not
-  measured. They do not count in `daily`. After `repost --again` only the latest time is sent.
+  measured. They do not count in `daily`. After `publish --as repost --again` only the latest time is sent.
 - The `media_id` of a repost is `repost:<short code>`, because the tool does not store Instagram's number of it. Do not
   change this format: the API would store every repost a second time.
-- Posts shared with `repost --as story` are not sent.
+- Posts shared with `publish <link> --as story` are not sent.
+- `kind` is `post` for Reels, photos and carousels. For a carousel, `file_name` and `file_path` are those of the folder.
 - `views` is null for photos in the feed, because Instagram provides none. In `daily` they count as 0 views.
 - `followers` is the latest successful total on that UTC day. It can decrease or be zero. A missing or null
   value means no measurement and preserves any count already stored by the API. Only the aggregate is sent.

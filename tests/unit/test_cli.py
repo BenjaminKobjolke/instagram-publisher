@@ -13,7 +13,7 @@ from instagram_publisher.cli import main
 from instagram_publisher.errors import InstagramError
 from instagram_publisher.models import PostKind
 from instagram_publisher.store import PostStore
-from tests.helpers import TEST_ACCOUNT, make_files, make_post, query, run_sql
+from tests.helpers import REEL, TEST_ACCOUNT, make_files, make_post, query, run_sql
 
 ACCOUNTS = "SELECT account_id, username FROM accounts"
 
@@ -39,7 +39,7 @@ def test_help_lists_the_commands(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as error:
         main(["--help"])
     assert error.value.code == 0
-    assert "{stats,login,link-history,publish,repost,sync-collections,sync,listen,submit}" in capsys.readouterr().out
+    assert "{stats,login,link-history,publish,sync-collections,sync,listen,submit}" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("argv", [[], ["nope"]])
@@ -113,10 +113,14 @@ def test_login_without_a_terminal_returns_one(client: MagicMock, capsys: pytest.
 @pytest.mark.parametrize(
     ("arguments", "message"),
     [
-        ([], "required: path"),
-        (["x.jpg", "--as", "reel"], "invalid choice: 'reel'"),
-        (["x.jpg", "--caption", "Hello"], "--caption needs --as post"),
-        (["x.jpg", "--as", "story", "--caption", ""], "--caption needs --as post"),
+        ([], "required: source, --as"),
+        (["x.jpg"], "required: --as"),
+        (["x.jpg", "--as", "post"], "invalid choice: 'post'"),
+        (["x.jpg", "--as", "story", "--caption", ""], "--caption needs --as reel, photo or carousel"),
+        ([REEL, "--as", "repost", "--caption", "x"], "--caption needs --as reel, photo or carousel"),
+        ([REEL, "--as", "reel"], "--as reel needs a file or folder, not a link"),
+        ([REEL, "--as", "photo"], "--as photo needs a file or folder, not a link"),
+        ([REEL, "--as", "carousel"], "--as carousel needs a file or folder, not a link"),
     ],
 )
 def test_publish_rejects_invalid_arguments(
@@ -129,13 +133,20 @@ def test_publish_rejects_invalid_arguments(
     client.login.assert_not_called()
 
 
+def test_repost_is_no_command_of_its_own(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as error:
+        main(["repost", REEL])
+    assert error.value.code == 2
+    assert "invalid choice: 'repost'" in capsys.readouterr().err
+
+
 def test_dry_run_lists_the_files_without_login(
     images: Path, shrink: MagicMock, client: MagicMock, capsys: pytest.CaptureFixture[str]
 ) -> None:
     (images / "1.jpg").write_bytes(b"image")
     for name in ("2.mp4", "3.mp4"):
         (images / name).write_bytes(b"too large")
-    assert main(["publish", str(images), "--dry-run"]) == 0
+    assert main(["publish", str(images), "--as", "story", "--dry-run"]) == 0
     assert capsys.readouterr().out.splitlines() == ["post  1.jpg", "post  2.mp4  (will be shrunk)", "skip  3.mp4"]
     shrink.assert_not_called()
     client.login.assert_not_called()
@@ -147,7 +158,7 @@ def test_dry_run_shows_the_start_of_each_caption_on_one_line(
 ) -> None:
     make_files(images, "1.jpg", "2.jpg")
     (images / "1.txt").write_text("First line\nsecond line " + "x" * 40, encoding="utf-8")
-    assert main(["publish", str(images), "--as", "post", "--caption", "Hello 😂", "--dry-run"]) == 0
+    assert main(["publish", str(images), "--as", "photo", "--caption", "Hello 😂", "--dry-run"]) == 0
     assert capsys.readouterr().out.splitlines() == [
         "post  1.jpg  First line second line xxxxxxxxxxxxxxxxx",
         "post  2.jpg  Hello 😂",
@@ -157,7 +168,7 @@ def test_dry_run_shows_the_start_of_each_caption_on_one_line(
 
 @pytest.mark.parametrize(
     ("options", "kind", "caption"),
-    [([], PostKind.STORY, ""), (["--as", "post", "--caption", "Hello"], PostKind.POST, "Hello")],
+    [(["--as", "story"], PostKind.STORY, ""), (["--as", "photo", "--caption", "Hello"], PostKind.POST, "Hello")],
 )
 def test_publish_prints_each_post(
     options: list[str],
@@ -189,7 +200,7 @@ def test_expired_file_needs_again(
         sha256 = hashlib.sha256(b"old").hexdigest()
         store.add_post(make_post(kind=PostKind.POST, sha256=sha256, posted_at=1))
     client.post.return_value = "12"
-    command = ["publish", str(images), "--as", "post"]
+    command = ["publish", str(images), "--as", "photo"]
     when = f"(already posted on {format_local_time(1)})"
     assert main([*command, "--dry-run"]) == 0
     assert main([*command, "--dry-run", "--again"]) == 0
@@ -210,7 +221,7 @@ def test_failed_publish_returns_one_and_keeps_the_earlier_lines(
 ) -> None:
     make_files(images, "1.jpg", "2.jpg")
     client.post.side_effect = ["11", InstagramError("no answer")]
-    assert main(["publish", str(images)]) == 1
+    assert main(["publish", str(images), "--as", "story"]) == 1
     captured = capsys.readouterr()
     assert captured.out == "posted  1.jpg\n"
     assert "Stopped at 2.jpg: no answer" in captured.err
@@ -232,7 +243,7 @@ def test_failed_repost_returns_one(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     client.configure_mock(**failure)
-    assert main(["repost", f"https://www.instagram.com/{path}/"]) == 1
+    assert main(["publish", f"https://www.instagram.com/{path}/", "--as", "repost"]) == 1
     captured = capsys.readouterr()
     assert captured.out == ""
     assert message in captured.err

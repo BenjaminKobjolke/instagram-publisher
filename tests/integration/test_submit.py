@@ -126,7 +126,7 @@ def test_sync_sends_a_repost_from_a_database_without_posts(
 ) -> None:
     shared_at = datetime.fromtimestamp(NOW, UTC).isoformat()
     monkeypatch.setattr("instagram_publisher.submitter.fetched_at_now", lambda: shared_at)
-    run("repost", "https://www.instagram.com/reel/DhHpkwuNMXD/")
+    run("publish", "https://www.instagram.com/reel/DhHpkwuNMXD/", "--as", "repost")
     with api_stub(201, {"stored": True}) as (url, requests):
         monkeypatch.setenv("IGP_STATISTICS_API_URL", url)
         monkeypatch.setenv("IGP_STATISTICS_API_KEY", "supplier-secret")
@@ -172,7 +172,7 @@ def test_submit_sends_old_and_new_posts_of_a_renamed_account(
 
         api.names[TEST_USER_ID] = "new_name"
         use_account("new_name", TEST_USER_ID)
-        assert run("publish", str(images)) == ["posted  new.jpg"]
+        assert run("publish", str(images), "--as", "story") == ["posted  new.jpg"]
         assert run("sync") == ["1 media updated, 0 failed, followers: 1,284", "2 posts and 3 days submitted"]
         signed_in = (api.logins, api.loaded_sessions)
         assert run("submit") == ["2 posts and 3 days submitted"]

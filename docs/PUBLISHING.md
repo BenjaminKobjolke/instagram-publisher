@@ -12,8 +12,8 @@ Not everything here has been seen with a real account yet, see [Not yet confirme
 |---|---|---|---|
 | `login` | Once | A login, or a check of the saved session | Session file, `accounts` |
 | `link-history --from OLD_NAME` | Once | Nothing | Nothing; with `--apply` the account number in `posts` |
-| `publish <path>` | Until all files are posted | A login, then one upload per file | Session file, `accounts`, `posts` |
-| `repost <link or file>` | Once | A login, then the details of the post and one share | Session file, `accounts`, `reposts` |
+| `publish <file or folder> --as <type>` | Until all files are posted | A login, then one upload per file, or one for a whole carousel | Session file, `accounts`, `posts` |
+| `publish <link> --as story`, `publish <link or file> --as repost` | Once | A login, then the details of the post and one share | Session file, `accounts`, `reposts` |
 | `sync-collections <path> [--limit N]` | One collection per run | A login, then the collection list, the selected collection's posts and missing media | Session file, collection folder with photos, videos and captions |
 | `sync` | Once, then submits once if configured | A login, the follower total, viewers and chats for stories, the newest own posts for feed posts | Session file, `accounts`, `follower_counts`, `replies`, `totals` |
 | `listen` | Until Ctrl-C, submits every hour if configured | The same as `sync`, every 15 minutes | The same as `sync` |
@@ -21,7 +21,7 @@ Not everything here has been seen with a real account yet, see [Not yet confirme
 | `stats --offline` | Once | Nothing, reads the database only | Nothing |
 | `submit` | Once | Nothing, sends the database figures to statistics-api | Nothing |
 
-`publish --dry-run` and `repost --dry-run` do not log in either. Commands that use the database create it when it is
+`publish --dry-run` does not log in either. Commands that use the database create it when it is
 missing and upgrade earlier versions. See [Accounts and renames](#accounts-and-renames). Collection downloads use
 the session and the files in the destination.
 
@@ -53,13 +53,28 @@ stdout, its results are in the log.
 
 ## Publishing
 
+`--as` is required and says what `publish` makes out of the source:
+
+| `--as` | Takes | Makes |
+|---|---|---|
+| `reel` | Videos | One Reel per video |
+| `photo` | Images | One feed photo per image |
+| `carousel` | A folder with 2 to 20 images | One feed post with all images |
+| `story` | Images and videos | One story per file |
+| `story` | A link | A share in your story, see [Reposting](#reposting) |
+| `repost` | A link or a downloaded file | A repost, see [Reposting](#reposting) |
+
+A link with `reel`, `photo` or `carousel` is an error with exit code 2. This is what happens with files:
+
 1. Take the given file, or list the files of the given folder, sorted by filename. In a folder, subfolders, `.txt`
    files, names starting with `.`, `Thumbs.db` and `desktop.ini` are ignored.
-2. Check every file: format, size, video length and caption. If one cannot be posted, stop. The error names all of them.
+2. Check every file: format, match with `--as`, size, video length and caption. If one cannot be posted, stop. The
+   error names all of them. For a carousel, check the number of images as well.
 3. Log in. This confirms the account number, also after a rename.
 4. Compare the SHA-256 hash of each file with all posts of the same account and the same kind. Skip a file whose post is
    still live or that equals an earlier file in the folder. Stop if a file was posted longer ago, unless `--again` is given.
-   The same image can therefore be posted once as a story and once to the feed.
+   The same image can therefore be posted once as a story and once to the feed. A carousel is compared as a whole:
+   the same images in the same order. Its images can still be posted one by one.
 5. Shrink the videos that are too large and make a thumbnail for every video. If one fails, nothing is posted.
 6. Post one file at a time and record it before sending the next.
 
@@ -74,7 +89,7 @@ that were not recorded. If the last file did go online, move it out of the folde
 ### Files that were posted before
 
 The hash depends only on the content, not on the name or folder. The most recent post of the same content decides. A story
-counts as live for 24 hours, a feed post for 30 days:
+counts as live for 24 hours, a Reel, photo or carousel for 30 days:
 
 | Last posted | `publish` | `publish --again` |
 |---|---|---|
@@ -104,18 +119,19 @@ Each step is logged, with the elapsed time every 10 seconds while a file is bein
 
 ## Reposting
 
-`repost <link or file>` shares an existing post or Reel that Instagram lets the account share. Its author stays credited.
+`publish` with a link, or with `--as repost`, shares an existing post or Reel that Instagram lets the account share. Its author stays credited.
 
 | Option | Result | Output |
 |---|---|---|
-| `--as repost` (default) | A repost, like with the Repost button in the app | `reposted  DhHpkwuNMXD  by jamesclear` |
-| `--as story` | The post as a sticker on a black background in your story | `shared to story  DhHpkwuNMXD  by jamesclear` |
+| `--as repost` | A repost, like with the Repost button in the app | `reposted  DhHpkwuNMXD  by jamesclear` |
+| `--as story` with a link | The post as a sticker on a black background in your story | `shared to story  DhHpkwuNMXD  by jamesclear` |
 | `--dry-run` | Nothing is shared | `repost  DhHpkwuNMXD` or `story  DhHpkwuNMXD` |
 
 1. Read the short code from the link. Links with `/p/`, `/reel/`, `/reels/` and `/tv/` work, also with a user name before
    that part. Share links (`/share/…`) do not: open them in a browser and copy the address they lead to.
    For a file from `sync-collections` or yt-dlp, the code is the 11 characters in brackets right before the extension,
    as in `20261226_jamesclear [DhHpkwuNMXD].mp4`. The file itself is not read or uploaded.
+   This works only with `--as repost`. With `--as story` the file is uploaded as your own story.
 2. Log in.
 3. Stop if this tool already shared the post the same way from this account. `--again` skips this check.
 4. Look up the post, share it once and remember the time.
@@ -135,7 +151,7 @@ uses the account that last confirmed the name in `IG_USERNAME`.
 - **Shared posts have no statistics.** `stats` does not list them. If statistics-api is configured, `sync`, `listen` and
   `submit` send what was reposted and when, without views, likes and replies. Posts shared to your story are not sent. See
   [STATISTICS_API.md](STATISTICS_API.md#what-is-sent).
-- To undo a repost, use the app. `repost --again` does not replace the earlier one.
+- To undo a repost, use the app. `--again` does not replace the earlier one.
 
 ## Downloading saved collections
 
@@ -150,8 +166,9 @@ the collection ID in brackets. A renamed collection goes into a folder with its 
 
 A file name starts with the local download date in `YYYYMMDD` format and ends with the post code in brackets, as in
 `20261226_jamesclear [DhHpkwuNMXD].mp4`. Album files are numbered from `01`. A post with a caption gets one UTF-8
-`.txt` file beside its first media file. Use a downloaded file with `repost` to share the original post, or use its
-caption file with `publish --as post`.
+`.txt` file beside its first media file. Use a downloaded file with
+`publish --as repost` to share the original post. When you upload the files yourself with `--as reel`, `photo` or
+`carousel`, the caption file is used.
 
 A later turn checks that collection's folder for files with the same bracketed post code, ignoring the date and
 author in the file name. Any matching media file counts as the post being present. If you remove all its media files,
@@ -178,13 +195,15 @@ downloading its media, so completed posts are available when the collection gets
 
 ## Captions
 
-Only feed posts have a caption, with at most 2200 characters. For each file:
+Only Reels, photos and carousels have a caption, with at most 2200 characters. For each file:
 
 1. If a text file with the same name exists, such as `beach.txt` for `beach.jpg`, its content is the caption, even when
    it is empty. It must be UTF-8.
 2. Otherwise the text of `--caption` is used, or no caption without that option.
 
-For stories, text files are not read, and `--caption` is an error.
+A carousel uses the caption of its first image. Text files of the other images are not read.
+
+For stories, text files are not read, and `--caption` is an error, as it is for reposts.
 
 ## Photos
 
@@ -193,7 +212,7 @@ white. It also cuts off the edges, evenly on both sides, when the photo is outsi
 
 | | Tallest | Widest |
 |---|---|---|
-| Feed post | 4:5 | 1.91:1 |
+| Photo or carousel | 4:5 | 1.91:1 |
 | Story | 9:16 | 1.91:1 |
 
 A 9:16 photo therefore loses its top and bottom in the feed. These rules are from the source of aiograpi 2.1.25. What
@@ -204,7 +223,7 @@ Instagram itself does with a story photo that is not 9:16 is [not yet confirmed]
 Every video needs `ffmpeg` and `ffprobe` on the `PATH`, also a small one, because its length is measured and its first
 frame becomes the thumbnail.
 
-| | Story | Feed post (Reel) |
+| | Story | Reel |
 |---|---|---|
 | Longest video | 60 seconds | 15 minutes |
 | Largest file without shrinking | 100 MB | 100 MB |
@@ -215,13 +234,15 @@ deleted after the run. The original stays unchanged, and its path and hash are r
 The copy is H.264 with AAC sound. Its short side has at most 1080 pixels, and smaller videos are not enlarged. The bitrate
 limit follows from the length, so that the copy stays below 100 MB.
 
+Carousels take no videos: aiograpi would need MoviePy for them, which is not installed.
+
 ## What the numbers mean
 
 The follower total comes from the signed-in account's profile. The tool never requests the follower list.
 SQLite keeps the last successful count per account and UTC day, including decreases and zero. Days without
 a reading stay unknown. Renaming the account keeps these readings with its permanent account number.
 
-| | Story | Photo in the feed | Reel |
+| | Story | Photo or carousel | Reel |
 |---|---|---|---|
 | Views | People who viewed it | `-`, Instagram does not provide them here | Plays, one person can count several times |
 | Likes | Viewers who liked it | Likes | Likes |
@@ -283,7 +304,7 @@ request.
 2. Run `start.bat login` and restart `listen` if it is running.
 
 Files that are still live are skipped as before, `sync` keeps updating earlier posts, and `submit` keeps sending them.
-`publish`, `repost`, `sync`, `stats` and `listen` also confirm the new name themselves. `publish --dry-run` and `submit` cannot,
+`publish`, `sync`, `stats` and `listen` also confirm the new name themselves. `publish --dry-run` and `submit` cannot,
 because they do not contact Instagram:
 
 - If the database contains posts, reposts or follower readings, an unconfirmed name stops these commands
@@ -323,8 +344,8 @@ to    new_name  (account number 1234567890)
   sure. Applying it again to the same account changes nothing. If one of the posts already belongs to another account,
   nothing is linked.
 - **Every old name must be linked**, also those of accounts you do not use at the moment. Until then `publish`,
-  `publish --dry-run`, `repost`, `sync`, online `stats` and `submit` cannot publish or submit figures. `listen` logs a
-  warning every round and continues once all are linked. `login`, `link-history` and `repost --dry-run` still work.
+  `publish --dry-run`, `sync`, online `stats` and `submit` cannot publish or submit figures. `listen` logs a
+  warning every round and continues once all are linked. `login`, `link-history` and `--dry-run` of a share still work.
   `stats --offline` shows only the confirmed account's linked posts.
 - For a name of another account, set `IG_USERNAME`, `IG_PASSWORD` and `SESSION_PATH` to that account, then log in and
   link.
@@ -346,6 +367,7 @@ The three collection operations are in `collection_client.py`.
 | Post a video story | `video_upload_to_story` |
 | Post a photo to the feed | `photo_upload` |
 | Post a Reel | `clip_upload` |
+| Post a carousel | `album_upload` |
 | Find the post to share | `media_pk_from_code` (offline), `media_info_v1` |
 | Repost | `media_note_create` |
 | Share a post to the story | `media_share_to_story`, which also makes the black background |
@@ -373,7 +395,8 @@ SQLite file at `DB_PATH`. The tool upgrades a database from its own earlier vers
 - `account_id` is Instagram's permanent number of the account. In `posts` it is empty until an old post is linked.
 - `username` is the name at the last login, in lower case. It is empty when another account has taken over the name.
 - `account` is the name at the time of posting. It is only a label and does not change after a rename.
-- `kind` is `story` or `post`. `posted_at` is in Unix seconds, `day` is a UTC date such as `2026-12-25`.
+- `kind` is `story`, or `post` for Reels, photos and carousels. For a carousel, `file_path` is the folder and `sha256`
+  covers all images in order. `posted_at` is in Unix seconds, `day` is a UTC date such as `2026-12-25`.
 - `views` is empty when Instagram provides none.
 - `reposts` has one row per post, account and way of sharing, with the time of the last share. `kind` is `repost` or
   `story` there, `code` is the short code from the link, and `reposted_at` is in Unix seconds.
@@ -394,6 +417,7 @@ SQLite file at `DB_PATH`. The tool upgrades a database from its own earlier vers
 | `Instagram sent an unusable …` | Instagram changed an answer. Update aiograpi with `update.bat`. |
 | Other messages such as `ClientUnknownError: …` | Errors of aiograpi or the network. Check the connection and try again. |
 | `Nothing was posted. Fix or remove these files` | Convert, shorten or remove the named files, then run `publish` again |
+| `… a reel needs a video`, `… a photo needs an image`, `… a carousel needs …` | The files do not match `--as`. Use the right type, or remove the named files from the folder. See [Publishing](#publishing). |
 | `Already posted before: …` after `publish` | Remove the named files from the folder, or add `--again` to post them once more |
 | `videos need ffmpeg and ffprobe` | Install ffmpeg, open a new terminal and check that both start |
 | `Stopped at …` | See [Publishing](#publishing): check in Instagram before you run `publish` again |
@@ -403,9 +427,9 @@ SQLite file at `DB_PATH`. The tool upgrades a database from its own earlier vers
 | `… was already reposted on …`, `… was already shared to story on …` | This tool shared the post before, and nothing was shared now. Add `--again` to do it anyway. |
 | `MediaNotFound: …` | The post was deleted, your account may not see it, or the file was not downloaded from Instagram. Nothing was shared. |
 | `Instagram sent no usable details of the post` | Nothing was shared. Try again later. If it stays, update aiograpi with `update.bat`. |
-| `… It may be online anyway` after `repost` | See [Reposting](#reposting): check in Instagram before you run `repost` again |
-| `… but the tool could not remember it` | The post **was** shared. Do not run `repost` again, and check whether the file at `DB_PATH` can be written. |
-| `'igsh' is not recognized` or similar after `repost` | The link had an `&`. The post was probably shared, so check in Instagram. Next time delete everything from the `?` on. |
+| `… It may be online anyway` after sharing a post | See [Reposting](#reposting): check in Instagram before you run `publish` again |
+| `… but the tool could not remember it` | The post **was** shared. Do not run the command again, and check whether the file at `DB_PATH` can be written. |
+| `'igsh' is not recognized` or similar after `publish` with a link | The link had an `&`. The post was probably shared, so check in Instagram. Next time delete everything from the `?` on. |
 | `The database has an unknown schema` | `DB_PATH` points to the database of another tool or of a newer version of this one. Choose another file. |
 | `The database has posts that are not linked to an account yet` | The database is from an earlier version. Link every listed name, see [Accounts and renames](#accounts-and-renames). |
 | `IG_USERNAME '…' has not been confirmed yet` | Run `start.bat login` once, for example after a rename |
@@ -423,16 +447,18 @@ These points are assumptions in the code. No run with a real account has confirm
 - 15 minutes as the longest Reel
 - 100 MB as the largest video file
 - That a story photo that is not 9:16 is center-cropped
-- Both ways of `repost`, and which posts Instagram lets an account share
+- Carousels, and 20 as the most images in one
+- Both ways to share a post, and which posts Instagram lets an account share
 - Downloading saved collections with `sync-collections` has only been checked offline.
 
 ## Not supported
 
-- Publishing several images in one post (carousels)
+- Videos in carousels
+- Notes
 - Naming collection downloads by the date the post was saved. Instagram does not provide that date.
 - Downloading automatic collections such as “All posts”
 - Deleting local files when posts or collections are removed in Instagram
-- Stickers, links and mentions in stories, except the shared post of `repost --as story`
+- Stickers, links and mentions in stories, except the shared post of `publish <link> --as story`
 - Views, likes and replies of shared posts
 - Text on a repost, another background or sticker position, undoing a repost, several links or files at once
 - Recognizing reposts that were made in the app
@@ -445,14 +471,14 @@ These points are assumptions in the code. No run with a real account has confirm
 ## Code
 
 All in `src/instagram_publisher/`: `cli.py` (command dispatch and output), `cli_parser.py` (arguments and help),
-`publisher.py` (posting), `reposter.py` (`repost`),
+`publisher.py` (posting), `reposter.py` (sharing existing posts),
 `collector.py` (`sync` and `listen`), `submitter.py` (`submit`),
 `collection_client.py` (saved collections and media requests), `collection_sync.py` (saving collection files),
-`instagram_client.py` (aiograpi and error messages), `story_viewers.py` (views and likes of a story),
+`instagram_client.py` (aiograpi), `story_viewers.py` (views and likes of a story),
 `store.py` (SQLite), `store_schema.py` (tables and upgrade),
 `account_history.py` (account numbers and `link-history`), `confirmed_login.py` (login that saves the account number),
 `models.py` (typed records and validation of replies), `settings.py` (`.env` values), `constants.py` (limits),
-`app_logger.py` (log), `errors.py` (expected failures).
+`app_logger.py` (log), `errors.py` (expected failures and the messages for errors of aiograpi).
 
 File listing and checks, the hash and repeat check, progress messages and ffmpeg are in
 [`publisher-library`](../../publisher-library/README.md), which the other publishers use too.

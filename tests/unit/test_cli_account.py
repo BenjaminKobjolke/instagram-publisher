@@ -32,7 +32,7 @@ def submit_run() -> Iterator[MagicMock]:
         yield sent
 
 
-@pytest.mark.parametrize("command", ["publish", "publish --dry-run", "repost", "sync", "stats", "submit"])
+@pytest.mark.parametrize("command", ["publish", "publish --dry-run", "publish link", "sync", "stats", "submit"])
 def test_unlinked_posts_stop_the_command(
     command: str,
     images: Path,
@@ -43,10 +43,13 @@ def test_unlinked_posts_stop_the_command(
 ) -> None:
     run_sql(db_path, LEGACY_DATABASE)
     make_files(images, "1.jpg")
-    name, *options = command.split()
-    targets = {"publish": [str(images)], "repost": ["https://www.instagram.com/reel/CODE/"]}
+    arguments = {
+        "publish": ["publish", str(images), "--as", "story"],
+        "publish --dry-run": ["publish", str(images), "--as", "story", "--dry-run"],
+        "publish link": ["publish", "https://www.instagram.com/reel/CODE/", "--as", "repost"],
+    }
     with patch.object(StatisticsApiClient, "report_error", autospec=True) as report_error:
-        assert main([name, *targets.get(name, []), *options]) == 1
+        assert main(arguments.get(command, [command])) == 1
     assert report_error.call_count == (1 if command in ("sync", "stats") else 0)
     captured = capsys.readouterr()
     assert captured.out == ""
@@ -85,7 +88,7 @@ def test_offline_commands_need_a_confirmed_name(
     monkeypatch.setenv("IG_USERNAME", "new_name")
     make_files(images, "1.jpg")
     name, *options = command.split()
-    assert main([name, str(images), *options] if options else [name]) == 1
+    assert main([name, str(images), "--as", "story", *options] if options else [name]) == 1
     captured = capsys.readouterr()
     assert captured.out == ""
     assert "'new_name' has not been confirmed yet. Run `start.bat login` once" in captured.err
@@ -95,10 +98,10 @@ def test_publish_confirms_a_new_name_itself(
     images: Path, db_path: Path, monkeypatch: pytest.MonkeyPatch, client: MagicMock, capsys: pytest.CaptureFixture[str]
 ) -> None:
     make_files(images, "1.jpg")
-    assert main(["publish", str(images)]) == 0
+    assert main(["publish", str(images), "--as", "story"]) == 0
     monkeypatch.setenv("IG_USERNAME", "new_name")
     client.verified_account = replace(TEST_ACCOUNT, username="new_name")
-    assert main(["publish", str(images)]) == 0
-    assert main(["publish", str(images), "--dry-run"]) == 0
+    assert main(["publish", str(images), "--as", "story"]) == 0
+    assert main(["publish", str(images), "--as", "story", "--dry-run"]) == 0
     assert capsys.readouterr().out.splitlines() == ["posted  1.jpg", "skip  1.jpg", "skip  1.jpg"]
     client.post.assert_called_once()
