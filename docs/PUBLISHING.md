@@ -85,6 +85,7 @@ listed as `repeat` and the exit code stays 0, see below.
 Publishing stops at the first error, because continuing would break the order. There is no automatic retry: after a
 timeout the file may already be online. Check in Instagram, then run the same command again to continue with the files
 that were not recorded. If the last file did go online, move it out of the folder first, otherwise it is posted twice.
+If a carousel did go online, do not run the command again: the whole folder is one post.
 
 ### Files that were posted before
 
@@ -102,8 +103,27 @@ counts as live for 24 hours, a Reel, photo or carousel for 30 days:
 - `--dry-run` shows `repeat  1.jpg  (already posted on 2026-12-20 14:30)`, and with `--again`
   `post  1.jpg  (already posted on 2026-12-20 14:30)`.
 - After an error halfway, the same command with `--again` continues: files that were posted and recorded are skipped.
+- A carousel is listed by the name of its folder, for example `posted  holiday photos`. Renaming the folder makes no
+  difference. Adding, removing or reordering images makes it a new post.
 - A file that was exported, resized or compressed again has another hash and counts as new. Posts made in the app and
   reposts are not compared.
+
+### Commands from earlier versions
+
+Earlier versions had `--as post`, posted stories without `--as`, and had a separate `repost` command. All three now end
+with exit code 2, so update scripts and scheduled tasks:
+
+| Before | Now |
+|---|---|
+| `publish <path>` | `publish <path> --as story` |
+| `publish <path> --as post` with images | `publish <path> --as photo` |
+| `publish <path> --as post` with videos | `publish <path> --as reel` |
+| `repost <link or file>` | `publish <link or file> --as repost` |
+| `repost <link> --as story` | `publish <link> --as story` |
+| `repost <file> --as story` | `publish <link> --as story`; with the file, it is uploaded as your own story |
+
+A folder with both images and videos can no longer go to the feed in one run. Put them into separate folders. The
+database needs no change, and files that were posted with `--as post` are still recognized.
 
 ### Progress
 
