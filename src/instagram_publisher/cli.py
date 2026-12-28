@@ -43,8 +43,16 @@ def _is_emoji_only(text: str) -> bool:
     return "So" in categories and categories <= _EMOJI_CATEGORIES
 
 
-def _stats(store: PostStore) -> int:
-    for entry in store.stats():
+def _stats(store: PostStore, username: str) -> None:
+    account = store.history.confirmed(username)
+    latest = store.latest_followers(account.account_id)
+    print(f"Instagram: @{account.username}")
+    if latest is None:
+        print("Followers: not synced yet")
+    else:
+        print(f"Followers: {latest.followers:,}")
+        print(f"Last updated: {format_local_time(latest.observed_at)}")
+    for entry in store.stats(account.account_id):
         posted_at = format_local_time(entry.post.posted_at)
         kind = entry.post.kind.value
         name = Path(entry.post.file_path).name
@@ -59,7 +67,6 @@ def _stats(store: PostStore) -> int:
         else:
             line += "  not synced yet"
         print(line)
-    return EXIT_OK
 
 
 def _ask_code(prompt: str) -> str:
@@ -136,22 +143,25 @@ def _sync_collections(sync: CollectionSync, parent: Path, limit: int) -> int:
     return EXIT_FAILED if result.failed else EXIT_OK
 
 
-def _sync(collector: Collector, submitter: Submitter | None) -> int:
+def _sync(collector: Collector, submitter: Submitter | None, *, summary: bool = True) -> int:
     try:
         result = collector.sync()
     except AppError as error:
         if submitter:
             submitter.report_error(str(error))
         raise
-    print(f"{result.synced} media updated, {result.failed} failed")
+    if summary:
+        followers = "unavailable" if result.followers is None else f"{result.followers:,}"
+        print(f"{result.synced} media updated, {result.failed} failed, followers: {followers}")
+    failure = result.failure
     if submitter:
         try:
-            _submit(submitter)
+            _submit(submitter, summary=summary)
         finally:
             # After the submit: the stored run clears the error.
-            if failure := result.failure:
+            if failure:
                 submitter.report_error(failure)
-    return EXIT_FAILED if result.failed else EXIT_OK
+    return EXIT_FAILED if failure else EXIT_OK
 
 
 def _listen(collector: Collector) -> int:
@@ -162,11 +172,12 @@ def _listen(collector: Collector) -> int:
     return EXIT_OK
 
 
-def _submit(submitter: Submitter | None) -> int:
+def _submit(submitter: Submitter | None, *, summary: bool = True) -> int:
     if submitter is None:
         raise ConfigError(f"{ENV_STATISTICS_API_URL} and {ENV_STATISTICS_API_KEY} are not set, see .env.example")
     run = submitter.submit()
-    print(f"{len(run.posts)} posts and {len(run.daily)} days submitted")
+    if summary:
+        print(f"{len(run.posts)} posts and {len(run.daily)} days submitted")
     return EXIT_OK
 
 
@@ -176,8 +187,9 @@ def _run(args: argparse.Namespace, settings: Settings) -> int:
             return _sync_collections(CollectionSync(client, CollectionClient(client)), args.path, args.limit)
 
     with PostStore(settings.db_path) as store:
-        if args.command == Command.STATS:
-            return _stats(store)
+        if args.command == Command.STATS and args.offline:
+            _stats(store, settings.username)
+            return EXIT_OK
         if args.command == Command.LINK_HISTORY:
             return _link_history(store.history, settings.username, args)
         api = settings.statistics_api
@@ -193,6 +205,14 @@ def _run(args: argparse.Namespace, settings: Settings) -> int:
                 return _repost(Reposter(client, store, settings), args)
             if args.command == Command.SYNC:
                 return _sync(Collector(client, store, settings), submitter)
+            if args.command == Command.STATS:
+                try:
+                    status = _sync(Collector(client, store, settings), submitter, summary=False)
+                except (AppError, OSError) as error:
+                    AppLogger.warning("Statistics refresh failed, showing saved data", error=error)
+                    status = EXIT_FAILED
+                _stats(store, settings.username)
+                return status
             if args.command == Command.LISTEN:
                 return _listen(Collector(client, store, settings, submitter))
         raise AppError(f"Unsupported command: {args.command}")

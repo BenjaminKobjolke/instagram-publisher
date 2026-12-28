@@ -1,7 +1,7 @@
 # Instagram Publisher
 
-Command line tool that posts images and videos to Instagram, as stories or to the feed, and records their views, likes
-and replies in a local SQLite file. It can also share existing posts, download photos, videos and captions from your
+Command line tool that posts images and videos to Instagram, as stories or to the feed, and records follower totals,
+views, likes and replies in a local SQLite file. It can also share existing posts, download photos, videos and captions from your
 saved collections, and submit the recorded numbers to statistics-api, which feeds the statistics dashboard.
 The sibling tool for WhatsApp status is [WhatsApp Publisher](https://github.com/BenjaminKobjolke/whatsapp-publisher).
 
@@ -68,6 +68,7 @@ start.bat sync-collections "D:\path\to\saved collections"
 start.bat sync
 start.bat listen
 start.bat stats
+start.bat stats --offline
 start.bat submit
 ```
 
@@ -78,10 +79,15 @@ start.bat submit
 | `publish <path>` | Posts a single jpg, jpeg, png or mp4 file, or all of them in a folder one after another, in filename order. Without options they become stories. `--as post` posts to the feed instead, where videos become Reels. `--caption <text>` sets the text of feed posts. Stops if a file was already posted the same way earlier; `--again` posts it anyway. `--dry-run` only lists the files and does not contact Instagram. |
 | `repost <link or file>` | Shares an existing post or Reel of any account, with its author credited. Files from `sync-collections` or yt-dlp identify the original post by the ID in brackets at the end of the file name. Without options it is reposted, like with the Repost button in the app. `--as story` shows it in your story instead. If this tool already shared the post the same way, the command stops; `--again` shares it anyway. `--dry-run` only checks the link or file name and does not contact Instagram. |
 | `sync-collections <path> [--limit N]` | Downloads photos, videos and captions from one saved collection per run. It attempts up to five missing posts by default and prints each saved media file followed by the collection's totals. |
-| `sync` | Updates the views, likes and replies of stories from the last 24 hours and feed posts from the last 30 days once. Then submits to statistics-api once if configured. |
+| `sync` | Reads the follower total, even without posts. Updates views, likes and replies for stories from the last 24 hours and feed posts from the last 30 days. Submits once if configured. |
 | `listen` | Updates the same numbers every 15 minutes until you press Ctrl-C. Submits to statistics-api every hour if configured. |
-| `stats` | Prints the latest recorded views, likes and replies per post, oldest first, without contacting Instagram. |
-| `submit` | Sends the recorded views, likes and replies and the reposts of the last 30 days to statistics-api once, without contacting Instagram. |
+| `stats` | Runs the same refresh and optional submission as `sync`, then shows followers and posts for `IG_USERNAME`, oldest post first. |
+| `stats --offline` | Shows the saved report for the confirmed account without contacting Instagram or statistics-api. |
+| `submit` | Sends 30 UTC days of saved follower totals, engagement, posts and reposts from SQLite without contacting Instagram. |
+
+`Last updated` shows the local time of the last successful follower reading. A failed refresh or submission
+leaves saved data available. Online `stats` warns, shows the available report and exits with code 1.
+If the name is unconfirmed, run `start.bat login` once before using `stats --offline`.
 
 **Run `sync` or `listen` while a story is live.** The numbers of a story are only read during its first 24 hours.
 
@@ -121,7 +127,7 @@ See the [publishing guide](docs/PUBLISHING.md#downloading-saved-collections) for
 ## Linking old posts
 
 Needed once, and only if your database is from a version that did not store the account number. Until then, `publish`
-(also with `--dry-run`), `repost`, `sync`, `listen` and `submit` stop with an error that lists the names to link, or log
+(also with `--dry-run`), `repost`, `sync`, online `stats`, `listen` and `submit` stop with an error that lists the names to link, or log
 it. This keeps the tool from posting files twice.
 
 1. Set `IG_USERNAME` to the current name of the account and run `start.bat login`.
@@ -156,7 +162,8 @@ Sent per post: media ID, story or post, file name, **complete local file path**,
 of replies. Everyone who may see the supplier in the dashboard can read the path. Reply texts and viewers are never sent.
 Sent per repost: short code and link of the original post, and the time it was shared.
 
-While `listen` cannot read from Instagram, it reports that to statistics-api once per hour. `sync` reports a failure
+The API must support `daily[].followers` before you enable submissions. Only the aggregate follower count is shared.
+While `listen` cannot read from Instagram, it reports that to statistics-api once per hour. `sync` and `stats` report a failure
 once. The dashboard shows it until the tool submits again without a failure.
 
 Details: [docs/STATISTICS_API.md](docs/STATISTICS_API.md).

@@ -73,9 +73,20 @@ def test_fresh_and_upgraded_databases_have_the_same_schema(tmp_path: Path, legac
         open_and_close(path)
     for upgraded in (legacy_db, linked_db):
         assert query(fresh, SCHEMA_QUERY) == query(upgraded, SCHEMA_QUERY)
-        for table in ("accounts", "posts", "replies", "reposts", "totals"):
+        for table in ("accounts", "posts", "replies", "reposts", "totals", "follower_counts"):
             assert columns(fresh, table) == columns(upgraded, table) != []
     assert ("index", "posts_account_id", "posts") in query(fresh, SCHEMA_QUERY)
+
+
+def test_upgrade_from_repost_schema_preserves_history(linked_db: Path) -> None:
+    open_and_close(linked_db)
+    run_sql(linked_db, "DROP TABLE follower_counts; INSERT INTO reposts VALUES ('7', 'repost', 'code', 123);")
+    with PostStore(linked_db) as store:
+        store.save_followers("7", 0, NOW)
+        with pytest.raises(sqlite3.IntegrityError):
+            store.save_followers("missing", 2, NOW)
+    assert query(linked_db, "SELECT * FROM reposts") == [("7", "repost", "code", 123)]
+    assert query(linked_db, "SELECT day FROM follower_counts") == [("2027-01-15",)]
 
 
 def test_upgrade_keeps_every_row_in_order_without_an_owner(legacy_db: Path) -> None:

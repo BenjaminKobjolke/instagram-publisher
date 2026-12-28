@@ -26,6 +26,15 @@ def client(settings: Settings, api: MagicMock) -> Iterator[InstagramClient]:
         yield opened
 
 
+@pytest.mark.parametrize("count", [None, -1, True, 1.5, "12", 2**63])
+def test_rejects_invalid_follower_totals(client: InstagramClient, api: MagicMock, count: object) -> None:
+    client.login()
+    api.user_info_v1.return_value.follower_count = count
+    with pytest.raises(InstagramError, match="follower"):
+        client.follower_count()
+    api.user_info_v1.assert_awaited_once_with(client.verified_account.account_id)
+
+
 @pytest.mark.parametrize(
     ("upload", "method", "arguments"),
     [

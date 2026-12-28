@@ -46,7 +46,7 @@ def test_publish_twice_as_story_then_as_post_and_show_stats(
     assert api.logins == 1
 
     # Without the posting date and time.
-    rows = [line.split(maxsplit=4)[2:] for line in run("stats")]
+    rows = [line.split(maxsplit=4)[2:] for line in run("stats", "--offline")[2:]]
     assert sorted(rows) == [
         ["post", "1.jpg", "not synced yet"],
         ["post", "2.png", "not synced yet"],
@@ -59,8 +59,8 @@ def test_sync_updates_the_stats_of_a_story_and_a_post(images: Path, run: Callabl
     make_files(images, "1.jpg")
     run("publish", str(images))
     run("publish", str(images), "--as", "post")
-    assert run("sync") == ["2 media updated, 0 failed"]
-    story, post = run("stats")
+    assert run("sync") == ["2 media updated, 0 failed, followers: 1,284"]
+    story, post = run("stats", "--offline")[3:]
     assert story.endswith("  1.jpg  1 views  1 likes  1 replies  😂")
     assert post.endswith("  1.jpg  - views  5 likes  4 replies")
 
@@ -79,7 +79,7 @@ def test_listen_updates_the_stats_until_ctrl_c(
 
     monkeypatch.setattr(Collector, "sync", sync_once)
     assert run("listen") == []
-    (story,) = run("stats")
+    (story,) = run("stats", "--offline")[3:]
     assert story.endswith("  1.jpg  1 views  1 likes  1 replies  😂")
 
 
@@ -108,7 +108,7 @@ def test_repost_warns_before_it_shares_the_same_post_twice(
     assert run("repost", REEL, "--again") == ["reposted  DhHpkwuNMXD  by jamesclear"]
     assert run("repost", REEL, "--as", "story") == ["shared to story  DhHpkwuNMXD  by jamesclear"]
     assert api.shares == [("repost", "123_55"), ("repost", "123_55"), ("story", "123_55")]
-    assert run("stats") == []
+    assert run("stats", "--offline") == ["Instagram: @test_user", "Followers: not synced yet"]
 
 
 def test_repost_of_a_downloaded_file_shares_the_original_post(
@@ -127,7 +127,7 @@ def test_repost_of_a_downloaded_file_shares_the_original_post(
 def test_repost_that_cannot_be_saved_is_reported_as_shared(
     api: FakeApi, tmp_path: Path, run: Callable[..., list[str]], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    run("stats")
+    run("login")
     trigger = "CREATE TRIGGER fail BEFORE INSERT ON reposts BEGIN SELECT RAISE(ABORT, 'broken'); END;"
     run_sql(tmp_path / "cli.sqlite3", trigger)
     assert main(["repost", REEL]) == 1
@@ -149,7 +149,7 @@ def test_session_of_another_account_stops_the_command(
     make_files(images, "1.jpg")
     # A live story, so that sync would have something to read.
     run("publish", str(images))
-    rows, uploads = run("stats"), list(api.uploads)
+    rows, uploads = run("stats", "--offline"), list(api.uploads)
     session_path = tmp_path / "session.json"
     foreign_session = f'{{"user_id":   {OTHER_USER_ID}}}'
     session_path.write_text(foreign_session, encoding="utf-8")
@@ -163,7 +163,7 @@ def test_session_of_another_account_stops_the_command(
     assert json.dumps(str(session_path))[1:-1] in output.err
     assert (api.uploads, api.shares, api.reads, api.logins) == (uploads, [], [], 1)
     assert session_path.read_text(encoding="utf-8") == foreign_session
-    assert run("stats") == rows
+    assert run("stats", "--offline") == rows
 
 
 def test_renamed_account_keeps_its_session(
@@ -176,7 +176,7 @@ def test_renamed_account_keeps_its_session(
     monkeypatch.setenv("IG_USERNAME", "new_name")
     assert run("login") == ["logged in as new_name"]
     assert run("publish", str(images)) == ["posted  1.jpg"]
-    assert run("sync") == ["1 media updated, 0 failed"]
+    assert run("sync") == ["1 media updated, 0 failed, followers: 1,284"]
     assert api.logins == 1
 
 
@@ -189,7 +189,7 @@ def test_renamed_account_keeps_its_history(
     run("publish", folder)
     run("publish", folder, "--as", "post")
     run("sync")
-    rows = run("stats")
+    rows = run("stats", "--offline")[3:]
     assert rows[0].endswith("  1 views  1 likes  1 replies  😂")
 
     # Instagram shows the new name in another spelling than the settings.
@@ -199,8 +199,8 @@ def test_renamed_account_keeps_its_history(
         # No login command in between: publish confirms the new name itself.
         assert run("publish", folder) == ["skip  1.jpg"]
         assert run("publish", folder, "--as", "post", "--dry-run") == ["skip  1.jpg"]
-        assert run("sync") == ["2 media updated, 0 failed"]
-        assert run("stats") == rows
+        assert run("sync") == ["2 media updated, 0 failed, followers: 1,284"]
+        assert run("stats", "--offline")[3:] == rows
     assert len(api.uploads) == 2
 
     make_files(images, "2.jpg")
@@ -231,8 +231,8 @@ def test_name_taken_over_by_another_account_does_not_mix_their_posts(
     assert run("publish", folder, "--dry-run") == ["skip  1.jpg"]
     # The login finds out that it is another account now, which has not posted the file yet.
     assert run("publish", folder) == ["posted  1.jpg"]
-    assert run("sync") == ["1 media updated, 0 failed"]
-    assert [row.endswith("not synced yet") for row in run("stats")] == [True, False]
+    assert run("sync") == ["1 media updated, 0 failed, followers: 1,284"]
+    assert [row.endswith("not synced yet") for row in run("stats", "--offline")[3:]] == [False]
 
     use_account("new_name", TEST_USER_ID)
     assert main(["publish", folder, "--dry-run"]) == 1
@@ -258,7 +258,8 @@ def test_old_database_is_linked_once_and_survives_the_next_rename(
     sha256 = hashlib.sha256(b"1.jpg").hexdigest()
     run_sql(path, f"UPDATE posts SET sha256 = '{sha256}' WHERE media_id = 'ZZZ'")
     before = [query(path, sql) for sql in LEGACY_QUERIES]
-    rows = run("stats")
+    assert main(["stats", "--offline"]) == 1
+    assert capsys.readouterr().out == ""
     owners = "SELECT media_id, account_id FROM posts ORDER BY rowid"
 
     use_account("test_user", TEST_USER_ID)
@@ -289,4 +290,6 @@ def test_old_database_is_linked_once_and_survives_the_next_rename(
     assert api.uploads == []
     assert query(path, owners) == linked
     assert [query(path, sql) for sql in LEGACY_QUERIES] == before
-    assert run("stats") == rows
+    rows = run("stats", "--offline")
+    assert rows[:2] == ["Instagram: @new_name", "Followers: not synced yet"]
+    assert [row.split()[3] for row in rows[2:]] == ["e.jpg", "z.jpg", "a.jpg"]

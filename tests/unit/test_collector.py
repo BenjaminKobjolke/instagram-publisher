@@ -12,18 +12,34 @@ from instagram_publisher.constants import (
     STORY_LIFETIME_SECONDS,
 )
 from instagram_publisher.errors import AppError, InstagramError
-from instagram_publisher.models import PostKind, Reply, StoryCounts, SyncResult, Totals
+from instagram_publisher.models import FollowerCount, PostKind, Reply, RunDay, StoryCounts, SyncResult, Totals
 from instagram_publisher.store import PostStore
 from tests.helpers import NOW, OTHER_ACCOUNT, TEST_ACCOUNT, UNLINK_POSTS, add_media, make_post, run_sql, saved_totals
 
 DAY_SECONDS = 24 * 60 * 60
 
 
+def test_follower_observations_roll_over_at_utc_midnight(
+    collector: Collector, client: MagicMock, store: PostStore, clock: MagicMock
+) -> None:
+    midnight = NOW - NOW % DAY_SECONDS
+    client.follower_count.side_effect = [10, 9, 0]
+    for now in (midnight - 60, midnight - 1, midnight):
+        clock.return_value = now
+        collector.sync()
+    assert client.follower_count.call_count == 3
+    assert store.latest_followers(TEST_ACCOUNT.account_id) == FollowerCount(0, midnight)
+    assert store.daily_counts(TEST_ACCOUNT.account_id, "2027-01-14") == [
+        RunDay("2027-01-14", 0, 0, 0, 9),
+        RunDay("2027-01-15", 0, 0, 0, 0),
+    ]
+
+
 def test_sync_saves_the_totals_of_stories_and_posts(collector: Collector, client: MagicMock, store: PostStore) -> None:
     add_media(store, "1")
     add_media(store, "2", PostKind.POST)
     client.post_totals.return_value = {"2": Totals(None, 5, 4), "not ours": Totals(9, 9, 9)}
-    assert collector.sync() == SyncResult(synced=2, failed=0)
+    assert collector.sync() == SyncResult(synced=2, failed=0, followers=1284)
     assert saved_totals(store) == {"1": Totals(3, 1, 0), "2": Totals(None, 5, 4)}
     assert client.mock_calls[0] == ("login", (), {})
 
@@ -45,7 +61,7 @@ def test_sync_keeps_one_row_per_utc_day_with_the_latest_read(
 def test_sync_skips_media_that_are_no_longer_tracked(collector: Collector, client: MagicMock, store: PostStore) -> None:
     add_media(store, "1", age=STORY_LIFETIME_SECONDS)
     add_media(store, "2", PostKind.POST, age=POST_TRACK_SECONDS)
-    assert collector.sync() == SyncResult(synced=0, failed=0)
+    assert collector.sync() == SyncResult(synced=0, failed=0, followers=1284)
     assert saved_totals(store) == {"1": None, "2": None}
     client.story_replies.assert_not_called()
     client.story_counts.assert_not_called()
@@ -74,7 +90,7 @@ def test_sync_continues_after_a_failed_story(collector: Collector, client: Magic
     add_media(store, "2", PostKind.POST)
     client.story_counts.side_effect = [InstagramError("gone"), StoryCounts(views=2, likes=0)]
     client.post_totals.return_value = {"2": Totals(7, 5, 4)}
-    assert collector.sync() == SyncResult(synced=2, failed=1)
+    assert collector.sync() == SyncResult(synced=2, failed=1, followers=1284)
     assert saved_totals(store) == {"1": None, "3": Totals(2, 0, 0), "2": Totals(7, 5, 4)}
 
 
@@ -83,7 +99,7 @@ def test_sync_stores_only_replies_to_own_posts(collector: Collector, client: Mag
     client.story_replies.return_value = [Reply("M1", "1", "hello"), Reply("M2", "elsewhere", "private")]
     collector.sync()
     # The inbox still holds the first reply at the next read.
-    assert collector.sync() == SyncResult(synced=1, failed=0)
+    assert collector.sync() == SyncResult(synced=1, failed=0, followers=1284)
     (entry,) = store.stats()
     assert entry.reply_texts == ("hello",)
     assert entry.totals == Totals(3, 1, 1)
@@ -96,7 +112,7 @@ def test_sync_continues_after_a_failed_inbox(
     add_media(store, "1")
     store.save_reply(Reply("M1", "1", "private words"))
     client.story_replies.side_effect = InstagramError("no answer")
-    assert collector.sync() == SyncResult(synced=1, failed=0)
+    assert collector.sync() == SyncResult(synced=1, failed=0, followers=1284)
     assert saved_totals(store) == {"1": Totals(3, 1, 1)}
     log = capsys.readouterr().err
     assert "no answer" in log
@@ -107,7 +123,7 @@ def test_sync_counts_missing_posts_as_failed(collector: Collector, client: Magic
     add_media(store, "2", PostKind.POST)
     add_media(store, "4", PostKind.POST)
     client.post_totals.return_value = {"4": Totals(7, 5, 4)}
-    assert collector.sync() == SyncResult(synced=1, failed=1)
+    assert collector.sync() == SyncResult(synced=1, failed=1, followers=1284)
     assert saved_totals(store) == {"2": None, "4": Totals(7, 5, 4)}
 
 
@@ -118,7 +134,7 @@ def test_sync_counts_all_posts_as_failed_without_the_feed(
     add_media(store, "2", PostKind.POST)
     add_media(store, "4", PostKind.POST)
     client.post_totals.side_effect = InstagramError("no answer")
-    assert collector.sync() == SyncResult(synced=1, failed=2)
+    assert collector.sync() == SyncResult(synced=1, failed=2, followers=1284)
     assert saved_totals(store) == {"1": Totals(3, 1, 0), "2": None, "4": None}
 
 
@@ -139,7 +155,7 @@ def test_sync_after_a_rename_updates_the_earlier_media_of_the_account(
     renamed = replace(TEST_ACCOUNT, username="new_name")
     client.verified_account = renamed
     client.post_totals.return_value = {"2": Totals(None, 5, 4)}
-    assert collector.sync() == SyncResult(synced=2, failed=0)
+    assert collector.sync() == SyncResult(synced=2, failed=0, followers=1284)
     assert saved_totals(store) == {"1": Totals(3, 1, 0), "2": Totals(None, 5, 4), "3": None}
     assert store.history.find("new_name") == renamed
 

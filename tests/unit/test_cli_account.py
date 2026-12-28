@@ -32,7 +32,7 @@ def submit_run() -> Iterator[MagicMock]:
         yield sent
 
 
-@pytest.mark.parametrize("command", ["publish", "publish --dry-run", "repost", "sync", "submit"])
+@pytest.mark.parametrize("command", ["publish", "publish --dry-run", "repost", "sync", "stats", "submit"])
 def test_unlinked_posts_stop_the_command(
     command: str,
     images: Path,
@@ -47,11 +47,12 @@ def test_unlinked_posts_stop_the_command(
     targets = {"publish": [str(images)], "repost": ["https://www.instagram.com/reel/CODE/"]}
     with patch.object(StatisticsApiClient, "report_error", autospec=True) as report_error:
         assert main([name, *targets.get(name, []), *options]) == 1
-    assert report_error.call_count == (1 if command == "sync" else 0)
+    assert report_error.call_count == (1 if command in ("sync", "stats") else 0)
     captured = capsys.readouterr()
     assert captured.out == ""
-    assert "'old_name', 'Other_User'" in captured.err
-    assert "start.bat link-history --from" in captured.err
+    message = report_error.call_args.args[-1] if command == "stats" else captured.err
+    assert "'old_name', 'Other_User'" in message
+    assert "start.bat link-history --from" in message
     client.login.assert_not_called()
     client.post.assert_not_called()
     client.repost.assert_not_called()
@@ -66,8 +67,9 @@ def test_recovery_commands_work_until_every_name_is_linked(
         assert main(["submit"]) == 1
         monkeypatch.setenv("IG_USERNAME", account.username)
         client.verified_account = account
-        assert main(["stats"]) == 0
+        assert main(["stats", "--offline"]) == 1
         assert main(["login"]) == 0
+        assert main(["stats", "--offline"]) == 0
         assert main(["link-history", "--from", old_name, "--apply"]) == 0
     submit_run.assert_not_called()
     assert main(["submit"]) == 0

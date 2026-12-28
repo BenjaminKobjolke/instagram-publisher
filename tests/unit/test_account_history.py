@@ -6,7 +6,7 @@ import pytest
 
 from instagram_publisher.account_history import AccountHistory
 from instagram_publisher.errors import AppError
-from instagram_publisher.models import AccountIdentity, HistoryLink, NameGroup, Repost, RepostKind
+from instagram_publisher.models import AccountIdentity, FollowerCount, HistoryLink, NameGroup, Repost, RepostKind
 from instagram_publisher.store import PostStore
 from tests.helpers import LEGACY_QUERIES, NOW, TEST_ACCOUNT, query, run_sql
 
@@ -159,6 +159,15 @@ def test_unlinked_posts_block_until_every_name_is_linked(history: AccountHistory
 def test_empty_database_needs_no_confirmed_account(store: PostStore) -> None:
     store.history.require_linked()
     assert store.history.resolve("unknown") is None
+
+
+def test_follower_only_history_survives_rename(store: PostStore) -> None:
+    store.save_followers(TEST_ACCOUNT.account_id, 10, NOW)
+    store.history.register(SEVEN)
+    assert store.history.resolve("new_name") == SEVEN
+    assert store.latest_followers(SEVEN.account_id) == FollowerCount(10, NOW)
+    with pytest.raises(AppError, match="has not been confirmed"):
+        store.history.resolve(TEST_ACCOUNT.username)
 
 
 def test_database_with_only_a_repost_needs_a_confirmed_account(store: PostStore) -> None:

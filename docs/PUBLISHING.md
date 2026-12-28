@@ -1,7 +1,7 @@
 # Publishing and Tracking
 
 How the tool posts images and videos to Instagram, shares existing posts, downloads saved collections, and records
-views, likes and replies.
+followers, views, likes and replies.
 For setup, the command overview and the warning about the private API, see the [README](../README.md).
 
 Not everything here has been seen with a real account yet, see [Not yet confirmed](#not-yet-confirmed).
@@ -15,9 +15,10 @@ Not everything here has been seen with a real account yet, see [Not yet confirme
 | `publish <path>` | Until all files are posted | A login, then one upload per file | Session file, `accounts`, `posts` |
 | `repost <link or file>` | Once | A login, then the details of the post and one share | Session file, `accounts`, `reposts` |
 | `sync-collections <path> [--limit N]` | One collection per run | A login, then the collection list, the selected collection's posts and missing media | Session file, collection folder with photos, videos and captions |
-| `sync` | Once, then submits once if configured | A login, then viewers and chats for stories, the newest own posts for feed posts | Session file, `accounts`, `replies`, `totals` |
+| `sync` | Once, then submits once if configured | A login, the follower total, viewers and chats for stories, the newest own posts for feed posts | Session file, `accounts`, `follower_counts`, `replies`, `totals` |
 | `listen` | Until Ctrl-C, submits every hour if configured | The same as `sync`, every 15 minutes | The same as `sync` |
-| `stats` | Once | Nothing, reads the database only | Nothing |
+| `stats` | Once, then prints the account report | The same as `sync` | The same as `sync` |
+| `stats --offline` | Once | Nothing, reads the database only | Nothing |
 | `submit` | Once | Nothing, sends the database figures to statistics-api | Nothing |
 
 `publish --dry-run` and `repost --dry-run` do not log in either. Commands that use the database create it when it is
@@ -26,12 +27,25 @@ the session and the files in the destination.
 
 `sync` reads the media that this tool posted to the signed-in account and that are still live: stories for 24 hours, feed
 posts for 30 days. If no story is live, it does not read the chats. If no feed post is live, it does not read the posts.
-`stats` shows the posts of all accounts in the database.
+Every refresh reads the follower count once, even when neither kind of media is live.
+
+Both forms of `stats` show only posts linked to the confirmed account in `IG_USERNAME`, oldest first.
+The header shows the latest successful follower reading and its observation time in the local time zone.
+
+```text
+Instagram: @myaccount
+Followers: 1,284
+Last updated: 2026-12-28 14:32
+```
+
+Before the first reading the header says `Followers: not synced yet`. A failed follower read leaves the
+previous count and time in place. Media updates continue. Online `stats` warns and exits with code 1 on a
+failed refresh or submission, showing saved data when the name is confirmed.
 
 `listen` waits 15 minutes after each round, also after a failed one. Reading more often could get the account flagged as
 automated. For the same reason aiograpi waits 1 to 3 seconds between requests.
 
-If statistics-api is configured, `sync` submits after it has read the numbers, and `listen` submits every hour. See
+If statistics-api is configured, `sync` and `stats` submit after collection, and `listen` submits every hour. See
 [STATISTICS_API.md](STATISTICS_API.md).
 
 Results are printed to stdout. Everything else is logged to stderr, one JSON object per line. `listen` prints nothing to
@@ -203,6 +217,10 @@ limit follows from the length, so that the copy stays below 100 MB.
 
 ## What the numbers mean
 
+The follower total comes from the signed-in account's profile. The tool never requests the follower list.
+SQLite keeps the last successful count per account and UTC day, including decreases and zero. Days without
+a reading stay unknown. Renaming the account keeps these readings with its permanent account number.
+
 | | Story | Photo in the feed | Reel |
 |---|---|---|---|
 | Views | People who viewed it | `-`, Instagram does not provide them here | Plays, one person can count several times |
@@ -265,11 +283,11 @@ request.
 2. Run `start.bat login` and restart `listen` if it is running.
 
 Files that are still live are skipped as before, `sync` keeps updating earlier posts, and `submit` keeps sending them.
-`publish`, `repost`, `sync` and `listen` also confirm the new name themselves. `publish --dry-run` and `submit` cannot,
+`publish`, `repost`, `sync`, `stats` and `listen` also confirm the new name themselves. `publish --dry-run` and `submit` cannot,
 because they do not contact Instagram:
 
-- With a name that no login has confirmed yet, they stop and ask for `start.bat login`. Only a database without posts
-  and reposts needs none.
+- If the database contains posts, reposts or follower readings, an unconfirmed name stops these commands
+  with instructions to run `start.bat login`. `stats --offline` always needs a confirmed account.
 - They do not notice a rename by themselves. If another account now has your old name and `IG_USERNAME` still contains it,
   they use your account until a login shows the difference.
 
@@ -279,8 +297,8 @@ Earlier versions stored only the name. The first command that opens such a datab
 as an empty column. This happens completely or not at all, and posts, replies and totals stay as they are. An earlier
 version of the tool can no longer open the file afterwards, so copy it first if you may want to go back.
 
-A database that already has the account numbers but no table `reposts` gets that table in the same way, also from a
-`--dry-run`. Nothing has to be linked again.
+Databases that already have account numbers gain any missing `reposts` and `follower_counts` tables in the
+same transaction, even on a dry run or offline report. Existing links remain valid.
 
 The tool does not guess whose posts these are, because a name can change its owner. You link each name once:
 
@@ -305,8 +323,9 @@ to    new_name  (account number 1234567890)
   sure. Applying it again to the same account changes nothing. If one of the posts already belongs to another account,
   nothing is linked.
 - **Every old name must be linked**, also those of accounts you do not use at the moment. Until then `publish`,
-  `publish --dry-run`, `repost`, `sync` and `submit` stop before they contact anyone, and `listen` logs a warning every
-  round and continues once all are linked. `login`, `link-history`, `repost --dry-run` and `stats` always work.
+  `publish --dry-run`, `repost`, `sync`, online `stats` and `submit` cannot publish or submit figures. `listen` logs a
+  warning every round and continues once all are linked. `login`, `link-history` and `repost --dry-run` still work.
+  `stats --offline` shows only the confirmed account's linked posts.
 - For a name of another account, set `IG_USERNAME`, `IG_PASSWORD` and `SESSION_PATH` to that account, then log in and
   link.
 - If you can no longer log in to that account, its posts cannot be linked. Choose a new `DB_PATH` then. The new database

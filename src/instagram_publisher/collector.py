@@ -1,4 +1,4 @@
-"""Read the counters and story replies of live media, store them per UTC day and submit them hourly."""
+"""Collect follower totals and live media statistics per UTC day and submit them hourly."""
 
 import time
 from collections.abc import Sequence
@@ -23,48 +23,57 @@ class Collector:
         self._store = store
         self._settings = settings
         self._submitter = submitter
-        self._sync_failure: str | None = None
 
     def sync(self) -> SyncResult:
-        """Read all live media once; one failing story or post does not stop the others."""
+        """Read followers and live media independently so one failed read does not stop the others."""
         account = log_in(self._client, self._store)
+        try:
+            followers = self._client.follower_count()
+        except InstagramError as error:
+            AppLogger.warning("Follower count not updated", error=error)
+            followers = None
         now = int(time.time())
+        if followers is not None:
+            self._store.save_followers(account.account_id, followers, now)
         day = datetime.fromtimestamp(now, UTC).date().isoformat()
         live = self._store.live_posts(account.account_id, now)
         synced = self._sync_stories([post for post in live if post.kind is PostKind.STORY], day)
         synced += self._sync_posts([post for post in live if post.kind is PostKind.POST], day)
-        return SyncResult(synced, len(live) - synced)
+        return SyncResult(synced, len(live) - synced, followers)
 
     def listen(self) -> None:
         """Sync every POLL_SECONDS and submit hourly until interrupted; the caller handles the KeyboardInterrupt."""
-        AppLogger.info("Listening for views, likes and replies", username=self._settings.username)
+        AppLogger.info("Listening for followers, views, likes and replies", username=self._settings.username)
         if self._submitter is None:
             AppLogger.info("Statistics API is not configured, nothing will be submitted")
         next_submit = time.monotonic()
         while True:
             try:
                 result = self.sync()
-                AppLogger.info("Media updated", synced=result.synced, failed=result.failed)
-                self._sync_failure = result.failure
+                AppLogger.info("Media updated", synced=result.synced, failed=result.failed, followers=result.followers)
+                failure = result.failure
             # Not only InstagramError: posts that are not linked yet can be linked while this waits.
             except AppError as error:
                 AppLogger.warning(f"Not synced, next attempt in {POLL_SECONDS // 60} minutes", error=error)
-                self._sync_failure = str(error)
+                result = None
+                failure = str(error)
             for _ in range(POLL_SECONDS // MAX_WAIT_SECONDS):
                 if self._submitter and time.monotonic() >= next_submit:
-                    self._submit(self._submitter)
+                    if result is not None:
+                        self._submit(self._submitter)
+                    # A stored run clears the error, so report partial failures afterwards.
+                    if failure:
+                        self._submitter.report_error(failure)
                     next_submit = time.monotonic() + SUBMIT_SECONDS
                 time.sleep(MAX_WAIT_SECONDS)
 
-    def _submit(self, submitter: Submitter) -> None:
+    @staticmethod
+    def _submit(submitter: Submitter) -> None:
         try:
             run = submitter.submit()
             AppLogger.info("Statistics submitted", posts=len(run.posts), days=len(run.daily))
         except SubmitError as error:
             AppLogger.warning(f"Statistics not submitted, next attempt in {SUBMIT_SECONDS // 60} minutes", error=error)
-        # After the submit: the stored run holds old figures and clears the error.
-        if self._sync_failure:
-            submitter.report_error(self._sync_failure)
 
     def _sync_stories(self, stories: Sequence[Post], day: str) -> int:
         if not stories:

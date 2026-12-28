@@ -1,6 +1,6 @@
 # Statistics API Submission
 
-How views, likes and replies get from this tool into the statistics dashboard. For setup, see the
+How follower totals, views, likes and replies get from this tool into the statistics dashboard. For setup, see the
 [README](../README.md#statistics-api-optional). For how they are recorded, see
 [PUBLISHING.md](PUBLISHING.md#what-the-numbers-mean).
 
@@ -18,30 +18,32 @@ The request and response shapes live in `statistics-contract`. Here it is the su
 only. One supplier (type `instagram`, one key) stands for one Instagram account. After a rename the account keeps its
 supplier and key, so its history in the dashboard continues.
 
-On the live system, release a dashboard that knows the type `instagram` before you create the first supplier of that
-type.
+Deploy support for `InstagramDay.followers` in statistics-api before enabling this publisher's submissions.
+Older servers reject the new field with HTTP 422. Update the dashboard to display follower history.
 
 ## When data is sent
 
 | Command | Sends |
 |---|---|
 | `submit` | Once, without contacting Instagram. Exit code 1 when it fails or when the settings are missing |
-| `sync` | Once, after it has updated the local figures. Exit code 1 when an update or the submission fails; figures that were read stay saved |
+| `sync`, `stats` | Once after refreshing local figures. Both exit with code 1 if collection or submission fails. `stats` also displays the saved account report. |
+| `stats --offline` | Never. Reads only the confirmed account's local figures. |
 | `listen` | After its first round, then every hour. A failure is logged as a warning and recording continues |
 
 No other command sends anything. There is no retry: the API updates existing rows, so the next run repairs a failed one.
-When both settings are empty, `sync` only updates the local figures and `listen` logs once that nothing will be
+When both settings are empty, `sync` and `stats` only update local figures and `listen` logs once that nothing will be
 submitted. When only one is set, every command stops with an error.
 
-`sync` and `listen` also report failures, which the dashboard shows until the next stored run:
+`sync`, `stats` and `listen` also report failures, which the dashboard shows until the next stored run.
 
-- When some stories or posts could not be updated, the report follows the submission, because a stored run clears it.
-- When `sync` cannot read anything, for example because the login failed, it sends only the report and no figures.
-  `listen` still submits the figures it has.
+- A failed follower read leaves existing readings intact and does not stop media collection or submission.
+  The error report distinguishes it from failed media and follows the submission because a stored run clears errors.
+- When login fails, only the error report is sent. `listen` continues collecting every 15 minutes and checks
+  for submission every hour. A rejected submission leaves the local readings available for the next run.
 
 `submit` does not log in. It uses the account that last confirmed the name in `IG_USERNAME`, so run `start.bat login` once
 after a rename. While the database has old posts that are not linked to an account, no figures are sent, because the sums
-could be incomplete. `sync` and `listen` report that as a failure. See [PUBLISHING.md](PUBLISHING.md#accounts-and-renames).
+could be incomplete. The refresh commands report that as a failure. See [PUBLISHING.md](PUBLISHING.md#accounts-and-renames).
 
 The API accepts 60 submissions per hour per network address, shared with all other supplier tools.
 
@@ -53,7 +55,7 @@ The API accepts 60 submissions per hour per network address, shared with all oth
 |---|---|
 | `fetched_at` | Time of the run, UTC |
 | `posts` | `media_id`, `kind` (`story`, `post` or `repost`), `file_name`, `file_path`, `posted_at`, `views`, `likes`, `replies` |
-| `daily` | `date`, `views`, `likes`, `replies` |
+| `daily` | `date`, `views`, `likes`, `replies`, `followers` |
 
 - A run covers the last 30 UTC days, today included, and only the account in `IG_USERNAME`. Posts from before a rename are
   included. Neither the name nor the number of the account is sent.
@@ -65,10 +67,12 @@ The API accepts 60 submissions per hour per network address, shared with all oth
   change this format: the API would store every repost a second time.
 - Posts shared with `repost --as story` are not sent.
 - `views` is null for photos in the feed, because Instagram provides none. In `daily` they count as 0 views.
-- `daily` holds what was gained on each day over all posts. A figure counts on the UTC day this tool first saw it, which
-  can be later than the day it happened when neither `sync` nor `listen` was running.
-- Days without gains are sent as zeros, from the first post on. This lets a withdrawn like lower a day that was already
-  sent. With reposts only, `daily` is empty.
+- `followers` is the latest successful total on that UTC day. It can decrease or be zero. A missing or null
+  value means no measurement and preserves any count already stored by the API. Only the aggregate is sent.
+- `daily` starts with the first post or the first reading in the window, whichever comes first.
+  Even with no posts, a follower measurement starts a series. Missing readings stay null through today.
+- Views, likes and replies are gains over all posts, counted on the UTC day the tool first saw them.
+  Days without gains are sent as zeros so a withdrawn like can lower a day that was already sent.
 - A gain is what exceeds the highest value of any earlier day, for each post and for views, likes and replies
   separately. Totals of 100, 0, 100 and 105 give gains of 100, 0, 0 and 5. A like that is withdrawn and given again on a
   later day does not count again. For the limits of this rule, see
@@ -78,6 +82,23 @@ The API accepts 60 submissions per hour per network address, shared with all oth
   they had.
 - **`file_path` is the complete local path. Everyone who may see the supplier in the dashboard can read it.**
 - Reply texts, captions, viewers, senders and the Instagram login are never sent.
+
+For example, this account has no posts and missed one day of readings.
+
+```json
+{
+  "fetched_at": "2026-12-28T13:32:00Z",
+  "posts": [],
+  "daily": [
+    {"date": "2026-12-26", "views": 0, "likes": 0, "replies": 0, "followers": 1286},
+    {"date": "2026-12-27", "views": 0, "likes": 0, "replies": 0, "followers": null},
+    {"date": "2026-12-28", "views": 0, "likes": 0, "replies": 0, "followers": 1284}
+  ]
+}
+```
+
+Success returns HTTP 201 with `{"stored":true}`. The dashboard reads the same daily fields from
+`GET /api/v1/instagram/{supplierId}/overview?days=3`.
 
 ## Troubleshooting
 
@@ -110,6 +131,6 @@ git submodule update --remote contract
 ## Code
 
 In `src/instagram_publisher/`: `submitter.py` (builds and sends the run), `collector.py` (hourly submit), `cli.py`
-(`submit` and the submit after `sync`), `store.py` (`stats`, `daily_counts`, `reposts`),
+(`submit` and the submission after `sync` or `stats`), `store.py` (`stats`, `daily_counts`, `latest_followers`, `reposts`),
 `account_history.py` (which account a name belongs to), `models.py` (`InstagramRun`), `settings.py` (settings). Sending itself is in
 `statistics-api-supplier-library`.

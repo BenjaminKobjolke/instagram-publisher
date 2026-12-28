@@ -65,7 +65,7 @@ def test_listen_waits_and_syncs_again_after_an_instagram_error(
     log = capsys.readouterr().err
     assert "Not synced, next attempt in 15 minutes" in log
     assert "no answer" in log
-    assert '"synced": 1, "failed": 0' in log
+    assert '"synced": 1, "failed": 0, "followers": 1284' in log
 
 
 def test_listen_can_be_interrupted_while_it_waits(collector: Collector, client: MagicMock, sleep: MagicMock) -> None:
@@ -92,6 +92,7 @@ def test_listen_submits_after_the_first_sync_and_then_hourly(
         Collector(client, store, settings, submitter).listen()
     assert [seconds for seconds, _ in submitted] == [0, SUBMIT_SECONDS, 2 * SUBMIT_SECONDS]
     assert submitted[0][1] == 1
+    assert client.follower_count.call_count == 9
     # Submitting does not lengthen the single waits, between which Windows delivers Ctrl-C.
     assert {wait.args for wait in sleep.call_args_list} == {(MAX_WAIT_SECONDS,)}
 
@@ -177,15 +178,26 @@ def test_first_submit_uses_the_account_that_the_first_sync_confirmed(
 
 
 @pytest.mark.usefixtures("waited")
-def test_a_lasting_sync_failure_is_reported_after_each_hourly_submit(
+def test_login_failure_reports_without_submitting_until_recovery(
     client: MagicMock, store: PostStore, settings: Settings, submitter: MagicMock
 ) -> None:
     # Four syncs per hour: the first hour fails, the second one works.
     client.login.side_effect = [InstagramError("no answer")] * 4 + ["test_user"] * 4 + [KeyboardInterrupt]
     with pytest.raises(KeyboardInterrupt):
         Collector(client, store, settings, submitter).listen()
-    # The stored run clears the error, so the report has to follow it.
-    assert submitter.mock_calls == [call.submit(), call.report_error("no answer"), call.submit()]
+    assert submitter.mock_calls == [call.report_error("no answer"), call.submit()]
+
+
+@pytest.mark.usefixtures("waited")
+def test_follower_failure_is_reported_separately_and_listen_recovers(
+    client: MagicMock, store: PostStore, settings: Settings, submitter: MagicMock
+) -> None:
+    client.follower_count.side_effect = [InstagramError("unavailable"), 0, KeyboardInterrupt]
+    with pytest.raises(KeyboardInterrupt):
+        Collector(client, store, settings, submitter).listen()
+    assert submitter.mock_calls == [call.submit(), call.report_error("Follower count could not be updated")]
+    latest = store.latest_followers(TEST_ACCOUNT.account_id)
+    assert latest is not None and latest.followers == 0
 
 
 @pytest.mark.usefixtures("waited")

@@ -1,4 +1,4 @@
-"""Send the recent posts, reposts and daily views, likes and replies to the statistics API."""
+"""Send recent posts, reposts, daily engagement and follower totals to the statistics API."""
 
 from datetime import UTC, datetime, timedelta
 from http.client import HTTPException
@@ -55,13 +55,16 @@ def build_run(store: PostStore, account_id: str, fetched_at: str) -> InstagramRu
         for repost in store.reposts(account_id, RepostKind.REPOST)
         if is_recent(repost.reposted_at)
     ]
-    if not stats:
-        return InstagramRun(fetched_at, posts, [])
-    # Zeros are sent too: a withdrawn like must be able to lower a day that is already stored.
-    first_day = max(window_start, _utc(stats[0].post.posted_at).date())
     counts = {day.date: day for day in store.daily_counts(account_id, window_start.isoformat())}
-    dates = [(first_day + timedelta(days=offset)).isoformat() for offset in range((today - first_day).days + 1)]
-    return InstagramRun(fetched_at, posts, [counts.get(date, RunDay(date, 0, 0, 0)) for date in dates])
+    first_post = _utc(stats[0].post.posted_at).date() if stats else None
+    daily: list[RunDay] = []
+    for offset in range(SUBMIT_DAYS):
+        day = window_start + timedelta(days=offset)
+        key = day.isoformat()
+        # Keep gaps after the first post or reading. Zero gains can correct a previously submitted like.
+        if daily or key in counts or (first_post and day >= first_post):
+            daily.append(counts.get(key, RunDay(key, 0, 0, 0)))
+    return InstagramRun(fetched_at, posts, daily)
 
 
 class Submitter:

@@ -74,7 +74,7 @@ def test_submit_sends_the_stored_posts(
             "replies": 4,
         }
     ]
-    assert request.body["daily"] == [{"date": today, "views": 0, "likes": 5, "replies": 4}]
+    assert request.body["daily"] == [{"date": today, "views": 0, "likes": 5, "replies": 4, "followers": None}]
     assert "private words" not in str(request.body)
 
 
@@ -100,10 +100,10 @@ def test_submit_does_not_send_a_recovered_counter_again(
     assert request.body["fetched_at"] == fetched_at
     assert [(post["views"], post["likes"]) for post in request.body["posts"]] == [(105, 3)]
     assert request.body["daily"] == [
-        {"date": "2026-12-19", "views": 100, "likes": 3, "replies": 0},
-        {"date": "2026-12-20", "views": 0, "likes": 0, "replies": 0},
-        {"date": "2026-12-21", "views": 0, "likes": 0, "replies": 0},
-        {"date": "2026-12-22", "views": 5, "likes": 0, "replies": 0},
+        {"date": "2026-12-19", "views": 100, "likes": 3, "replies": 0, "followers": None},
+        {"date": "2026-12-20", "views": 0, "likes": 0, "replies": 0, "followers": None},
+        {"date": "2026-12-21", "views": 0, "likes": 0, "replies": 0, "followers": None},
+        {"date": "2026-12-22", "views": 5, "likes": 0, "replies": 0, "followers": None},
     ]
 
 
@@ -130,7 +130,7 @@ def test_sync_sends_a_repost_from_a_database_without_posts(
     with api_stub(201, {"stored": True}) as (url, requests):
         monkeypatch.setenv("IGP_STATISTICS_API_URL", url)
         monkeypatch.setenv("IGP_STATISTICS_API_KEY", "supplier-secret")
-        assert run("sync") == ["0 media updated, 0 failed", "1 posts and 0 days submitted"]
+        assert run("sync") == ["0 media updated, 0 failed, followers: 1,284", "1 posts and 1 days submitted"]
     (request,) = requests
     repost = {
         "media_id": "repost:DhHpkwuNMXD",
@@ -142,7 +142,8 @@ def test_sync_sends_a_repost_from_a_database_without_posts(
         "likes": 0,
         "replies": 0,
     }
-    assert request.body == {"fetched_at": shared_at, "posts": [repost], "daily": []}
+    day = {"date": "2027-01-15", "views": 0, "likes": 0, "replies": 0, "followers": 1284}
+    assert request.body == {"fetched_at": shared_at, "posts": [repost], "daily": [day]}
 
 
 @pytest.mark.usefixtures("clock")
@@ -172,7 +173,7 @@ def test_submit_sends_old_and_new_posts_of_a_renamed_account(
         api.names[TEST_USER_ID] = "new_name"
         use_account("new_name", TEST_USER_ID)
         assert run("publish", str(images)) == ["posted  new.jpg"]
-        assert run("sync") == ["1 media updated, 0 failed", "2 posts and 3 days submitted"]
+        assert run("sync") == ["1 media updated, 0 failed, followers: 1,284", "2 posts and 3 days submitted"]
         signed_in = (api.logins, api.loaded_sessions)
         assert run("submit") == ["2 posts and 3 days submitted"]
         assert (api.logins, api.loaded_sessions) == signed_in

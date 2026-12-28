@@ -53,6 +53,11 @@ class FakeApi:
         assert self.user_id is not None
         return make_account(self.names[self.user_id], self.user_id)
 
+    async def user_info_v1(self, user_id: str) -> SimpleNamespace:
+        assert user_id == str(self.user_id)
+        self.reads.append("user_info_v1")
+        return SimpleNamespace(follower_count=1284)
+
     async def photo_upload_to_story(self, path: Path, caption: str = "") -> SimpleNamespace:
         return self._upload("photo story", path, caption)
 

@@ -53,14 +53,17 @@ class AccountHistory:
             )
 
     def resolve(self, username: str) -> AccountIdentity | None:
-        """The account for a command that does not contact Instagram; None while there are no posts and no reposts."""
+        """Resolve the owner for offline operations unless there is no history at all."""
         self.require_linked()
-        (has_reposts,) = self._db.execute("SELECT EXISTS (SELECT 1 FROM reposts)").fetchone()
-        return self._confirmed(username) if self._groups() or has_reposts else None
+        (has_history,) = self._db.execute(
+            "SELECT EXISTS (SELECT 1 FROM posts) OR EXISTS (SELECT 1 FROM reposts) "
+            "OR EXISTS (SELECT 1 FROM follower_counts)"
+        ).fetchone()
+        return self.confirmed(username) if has_history else None
 
     def preview_link(self, source: str, username: str) -> HistoryLink:
         """Tell what link would do; raise the same errors."""
-        target = self._confirmed(username)
+        target = self.confirmed(username)
         groups = [group for group in self._groups() if normalize_username(group.name) == normalize_username(source)]
         if not groups:
             names = quote_names(group.name for group in self.unlinked()) or "none"
@@ -87,7 +90,7 @@ class AccountHistory:
             )
         return link
 
-    def _confirmed(self, username: str) -> AccountIdentity:
+    def confirmed(self, username: str) -> AccountIdentity:
         account = self.find(username)
         if account is None:
             raise AppError(f"{ENV_IG_USERNAME} '{username}' has not been confirmed yet. Run `{LOGIN_COMMAND}` once")

@@ -46,6 +46,12 @@ AIOGRAPI_LOGGERS = ("aiograpi", "private_request", "public_request", "graphql_re
 LOGIN_COMMAND = "start.bat login"
 LINK_COMMAND = "start.bat link-history --from OLD_NAME"
 
+CHALLENGE_MESSAGE = (
+    f"Instagram asks for a confirmation. Run `{LOGIN_COMMAND}`; "
+    "if it asks again, confirm the login in the Instagram app first."
+)
+MAX_ERROR_CHARS = 300
+
 ENV_DB_PATH = "DB_PATH"
 ENV_IG_USERNAME = "IG_USERNAME"
 ENV_IG_PASSWORD = "IG_PASSWORD"

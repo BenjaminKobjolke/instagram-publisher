@@ -33,7 +33,7 @@ def test_stats_formats_latest_counters_and_hides_text_replies(
         store.save_totals("photo", "2026-01-01", Totals(11, 30, 4))
         store.save_totals("photo", "2026-01-02", Totals(None, 40, 5))
         store.save_totals("zero", "2026-01-02", Totals(0, 0, 0))
-    assert main(["stats"]) == 0
+    assert main(["stats", "--offline"]) == 0
     output = capsys.readouterr().out
     assert "12 views  3 likes  2 replies  😂" in output
     assert "02.jpg  - views  40 likes  5 replies" in output
@@ -46,16 +46,20 @@ def test_stats_formats_latest_counters_and_hides_text_replies(
     assert "💚" not in output
 
 
-def test_empty_stats_succeeds_silently(db_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    assert main(["stats"]) == 0
-    assert capsys.readouterr().out == ""
+def test_unknown_account_shows_no_data(db_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    with patch.object(PostStore, "stats") as stats:
+        assert main(["stats", "--offline"]) == 1
+    stats.assert_not_called()
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "start.bat login" in captured.err
 
 
 def test_missing_path_and_legacy_database_return_one(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.delenv("DB_PATH", raising=False)
-    assert main(["stats"]) == 1
+    assert main(["stats", "--offline"]) == 1
     captured = capsys.readouterr()
     assert captured.out == ""
     assert "DB_PATH is not set" in captured.err
@@ -67,7 +71,7 @@ def test_missing_path_and_legacy_database_return_one(
     )
     connection.close()
     monkeypatch.setenv("DB_PATH", str(legacy))
-    assert main(["stats"]) == 1
+    assert main(["stats", "--offline"]) == 1
     captured = capsys.readouterr()
     assert captured.out == ""
     assert "unknown schema" in captured.err
@@ -80,7 +84,7 @@ def test_env_file_fills_in_what_the_environment_lacks(
         monkeypatch.delenv(key)
     db_path = tmp_path / "from_file.sqlite3"
     env_file.write_text(f"DB_PATH='{db_path}'\nIG_PASSWORD='a${{b}}#c'\nIG_USERNAME=from_file\n", encoding="utf-8")
-    assert main(["stats"]) == 0
+    assert main(["stats", "--offline"]) == 1
     assert db_path.exists()
     assert os.environ["IG_PASSWORD"] == "a${b}#c"
     assert os.environ["IG_USERNAME"] == "test_user"
@@ -88,13 +92,15 @@ def test_env_file_fills_in_what_the_environment_lacks(
 
 def test_unusable_database_returns_one(db_path: Path) -> None:
     db_path.write_bytes(b"this is not a SQLite database")
-    assert main(["stats"]) == 1
+    assert main(["stats", "--offline"]) == 1
 
 
-def test_interruption_closes_store() -> None:
+def test_interruption_closes_store(db_path: Path) -> None:
+    with open_store(db_path):
+        pass
     with (
         patch.object(PostStore, "stats", side_effect=KeyboardInterrupt),
         patch.object(PostStore, "__exit__", autospec=True, side_effect=PostStore.__exit__) as closed,
     ):
-        assert main(["stats"]) == 130
+        assert main(["stats", "--offline"]) == 130
     closed.assert_called_once()

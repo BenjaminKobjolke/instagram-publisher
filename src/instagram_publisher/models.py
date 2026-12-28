@@ -173,16 +173,26 @@ class StoryCounts:
 
 
 @dataclass(frozen=True)
+class FollowerCount:
+    followers: int
+    observed_at: int
+
+
+@dataclass(frozen=True)
 class SyncResult:
     synced: int
     failed: int
+    followers: int | None
 
     @property
     def failure(self) -> str | None:
         """The message for the statistics API, or None when nothing failed."""
-        if not self.failed:
-            return None
-        return f"{self.failed} of {self.synced + self.failed} stories and posts could not be updated"
+        failures = []
+        if self.failed:
+            failures.append(f"{self.failed} of {self.synced + self.failed} stories and posts could not be updated")
+        if self.followers is None:
+            failures.append("Follower count could not be updated")
+        return ". ".join(failures) or None
 
 
 @dataclass(frozen=True)
@@ -217,6 +227,7 @@ class RunDay:
     views: int
     likes: int
     replies: int
+    followers: int | None = None
 
 
 @dataclass(frozen=True)

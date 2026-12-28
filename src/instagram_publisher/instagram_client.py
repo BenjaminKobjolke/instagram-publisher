@@ -29,12 +29,14 @@ from pydantic import ValidationError
 
 from instagram_publisher.app_logger import AppLogger
 from instagram_publisher.constants import (
+    CHALLENGE_MESSAGE,
     ENV_IG_PASSWORD,
     ENV_IG_USERNAME,
     ENV_SESSION_PATH,
     FEED_PAGE_SIZE,
     INBOX_THREADS,
     LOGIN_COMMAND,
+    MAX_ERROR_CHARS,
     MEDIA_TYPE_VIDEO,
     REEL_SHARE_ITEM,
     REQUEST_DELAY_RANGE,
@@ -57,11 +59,6 @@ from instagram_publisher.story_viewers import read_story_counts
 Answer = TypeVar("Answer")
 AskCode = Callable[[str], str]
 
-MAX_ERROR_CHARS = 300
-CHALLENGE_MESSAGE = (
-    f"Instagram asks for a confirmation. Run `{LOGIN_COMMAND}`; "
-    "if it asks again, confirm the login in the Instagram app first."
-)
 # The first matching row wins; every other error is described by its type and text.
 ERROR_MESSAGES: tuple[tuple[tuple[type[Exception], ...], str], ...] = (
     ((TwoFactorRequired,), f"A two-factor code is needed. Run `{LOGIN_COMMAND} --code <code>`"),
@@ -117,12 +114,9 @@ async def _refuse_password_change(username: str) -> str:
 class InstagramClient:
     """Synchronous facade: owns the event loop and turns every failure into an InstagramError."""
 
-    _runner: asyncio.Runner
-
     def __init__(self, settings: Settings, api: Client | None = None) -> None:
         self._settings = settings
         self.api = api or Client(delay_range=REQUEST_DELAY_RANGE)
-        # None until a login succeeds.
         self._account: AccountIdentity | None = None
 
     def __enter__(self) -> "InstagramClient":
@@ -206,6 +200,15 @@ class InstagramClient:
         if not usable:
             raise InstagramError("Instagram sent no usable details of the post")
         return media
+
+    def follower_count(self) -> int:
+        try:
+            count: object = self.run(self.api.user_info_v1(self.verified_account.account_id)).follower_count
+        except (*MALFORMED_ANSWER, ValueError):
+            count = None
+        if type(count) is not int or not 0 <= count < 2**63:
+            raise InstagramError("Instagram sent an unusable follower count")
+        return count
 
     def story_counts(self, media_id: str) -> StoryCounts:
         return self.run(read_story_counts(self.api, media_id))

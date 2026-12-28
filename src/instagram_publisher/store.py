@@ -1,17 +1,27 @@
-"""SQLite storage for Instagram posts, story replies, daily totals, and reposts."""
+"""SQLite storage for Instagram posts, story replies, daily totals, followers and reposts."""
 
 import json
 import sqlite3
 from collections.abc import Sequence
 from dataclasses import asdict, astuple, fields, replace
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 from types import TracebackType
 from typing import Any, cast
 
 from instagram_publisher.account_history import AccountHistory
 from instagram_publisher.errors import AppError
-from instagram_publisher.models import Post, PostKind, PostStats, Reply, Repost, RepostKind, RunDay, Totals
+from instagram_publisher.models import (
+    FollowerCount,
+    Post,
+    PostKind,
+    PostStats,
+    Reply,
+    Repost,
+    RepostKind,
+    RunDay,
+    Totals,
+)
 from instagram_publisher.store_schema import prepare_schema
 
 _POST_FIELDS = tuple(field.name for field in fields(Post))
@@ -92,6 +102,23 @@ class PostStore:
                 (media_id, day, totals.views, totals.likes, totals.replies),
             )
 
+    def save_followers(self, account_id: str, followers: int, observed_at: int) -> None:
+        day = datetime.fromtimestamp(observed_at, UTC).date().isoformat()
+        with self._db:
+            self._db.execute(
+                "INSERT INTO follower_counts (account_id, day, followers, observed_at) VALUES (?, ?, ?, ?) "
+                "ON CONFLICT (account_id, day) DO UPDATE SET followers=excluded.followers, "
+                "observed_at=excluded.observed_at WHERE excluded.observed_at >= follower_counts.observed_at",
+                (account_id, day, followers, observed_at),
+            )
+
+    def latest_followers(self, account_id: str) -> FollowerCount | None:
+        row = self._db.execute(
+            "SELECT followers, observed_at FROM follower_counts WHERE account_id = ? ORDER BY day DESC LIMIT 1",
+            (account_id,),
+        ).fetchone()
+        return FollowerCount(*row) if row else None
+
     def last_reposted_at(self, account_id: str, kind: RepostKind, code: str) -> int | None:
         row = self._db.execute(
             "SELECT reposted_at FROM reposts WHERE account_id = ? AND kind = ? AND code = ?", (account_id, kind, code)
@@ -134,7 +161,7 @@ class PostStore:
         return results
 
     def daily_counts(self, account_id: str, since: str) -> list[RunDay]:
-        """Sum the gains of all posts per UTC day from since (YYYY-MM-DD) on; days without a sync are missing."""
+        """Return engagement gains and the single follower snapshot per UTC day from since (YYYY-MM-DD) on."""
         # A gain is what exceeds the highest earlier value: Instagram can report a counter too low for a while,
         # and its recovery is no new activity. A gain is never below 0, so a loss cannot hide another post's gain.
         rows = self._db.execute(
@@ -142,11 +169,13 @@ class PostStore:
             "MAX(COALESCE(views, 0) - COALESCE(MAX(views) OVER earlier, 0), 0) AS views, "
             "MAX(likes - COALESCE(MAX(likes) OVER earlier, 0), 0) AS likes, "
             "MAX(replies - COALESCE(MAX(replies) OVER earlier, 0), 0) AS replies "
-            "FROM totals JOIN posts USING (media_id) WHERE account_id = ? "
+            "FROM totals JOIN posts USING (media_id) WHERE account_id = ?1 "
             "WINDOW earlier AS (PARTITION BY media_id ORDER BY day "
-            "ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING)) "
+            "ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING)), "
             # Limited only here: a peak from before since must still count as an earlier value.
-            "SELECT day, SUM(views), SUM(likes), SUM(replies) FROM gains WHERE day >= ? GROUP BY day ORDER BY day",
+            "readings AS (SELECT day, views, likes, replies, NULL AS followers FROM gains WHERE day >= ?2 "
+            "UNION ALL SELECT day, 0, 0, 0, followers FROM follower_counts WHERE account_id = ?1 AND day >= ?2) "
+            "SELECT day, SUM(views), SUM(likes), SUM(replies), MAX(followers) FROM readings GROUP BY day ORDER BY day",
             (account_id, since),
         )
         return [RunDay(*row) for row in rows]

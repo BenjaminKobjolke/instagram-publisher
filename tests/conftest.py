@@ -123,6 +123,7 @@ def api() -> MagicMock:
 def client() -> MagicMock:
     mock = MagicMock(spec=InstagramClient)
     mock.verified_account = TEST_ACCOUNT
+    mock.follower_count.return_value = 1284
     mock.post.side_effect = lambda upload: f"ID-{upload.kind.value}-{upload.path.name}"
     mock.story_replies.return_value = []
     mock.story_counts.return_value = StoryCounts(views=3, likes=1)
@@ -138,6 +139,7 @@ def cli_client() -> Iterator[MagicMock]:
     opened.__exit__.return_value = None
     opened.login.return_value = TEST_ACCOUNT.username
     opened.verified_account = TEST_ACCOUNT
+    opened.follower_count.return_value = 1284
     with patch("instagram_publisher.cli.InstagramClient", autospec=True, return_value=opened):
         yield opened
 

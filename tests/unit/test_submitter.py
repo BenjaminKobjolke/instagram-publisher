@@ -33,6 +33,33 @@ def at(text: str) -> int:
     return int(datetime.fromisoformat(f"{text}+00:00").timestamp())
 
 
+def test_follower_days_precede_posts_and_keep_gaps_and_decreases(store: PostStore) -> None:
+    owner = TEST_ACCOUNT.account_id
+    store.save_followers(owner, 4, at("2026-12-20T09:00:00"))
+    store.save_followers(owner, 9, at("2026-12-20T08:30:00"))
+    store.save_followers(OTHER_ACCOUNT.account_id, 999, at("2026-12-21T09:00:00"))
+    store.save_followers(owner, 0, at("2026-12-22T00:00:00"))
+    store.add_post(make_post(posted_at=at("2026-12-22T00:00:00")))
+    store.save_totals("AAA", "2026-12-22", Totals(7, 3, 1))
+    assert build_run(store, owner, FETCHED_AT).daily == [
+        RunDay("2026-12-20", 0, 0, 0, 4),
+        RunDay("2026-12-21", 0, 0, 0, None),
+        RunDay("2026-12-22", 7, 3, 1, 0),
+    ]
+
+
+def test_follower_only_window_is_30_utc_days(store: PostStore) -> None:
+    owner = TEST_ACCOUNT.account_id
+    store.save_followers(owner, 5, at("2026-11-22T23:59:59"))
+    store.save_followers(owner, 7, at("2026-12-23T00:00:00"))
+    assert not build_run(store, owner, FETCHED_AT).daily
+    store.save_followers(owner, 4, at("2026-11-23T00:00:00"))
+    days = build_run(store, owner, FETCHED_AT).daily
+    assert len(days) == 30
+    assert days[0] == RunDay("2026-11-23", 0, 0, 0, 4)
+    assert days[-1] == RunDay("2026-12-22", 0, 0, 0, None)
+
+
 def test_run_carries_the_latest_totals_without_any_reply_text(store: PostStore) -> None:
     store.add_post(make_post(file_path="C:/media/01.jpg", posted_at=at("2026-12-21T19:30:00")))
     store.save_reply(Reply("R1", "AAA", "private"))

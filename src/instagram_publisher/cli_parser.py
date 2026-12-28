@@ -35,7 +35,12 @@ def create_argument_parser() -> argparse.ArgumentParser:
         "and collect, show and submit statistics.",
     )
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser(Command.STATS, help="print the latest recorded totals for each post")
+    stats = commands.add_parser(
+        Command.STATS,
+        help="refresh and show followers and post totals for the configured account",
+        description="Refresh followers and live posts, submit once if configured, then show this account's statistics.",
+    )
+    stats.add_argument("--offline", action="store_true", help="read SQLite only, without Instagram or API calls")
     login = commands.add_parser(
         Command.LOGIN,
         help="log in to Instagram and save the session; the only command that may ask for input",
@@ -97,13 +102,13 @@ def create_argument_parser() -> argparse.ArgumentParser:
         help=f"maximum number of posts to attempt (default: {COLLECTION_POSTS_PER_RUN})",
     )
     commands.add_parser(
-        Command.SYNC, help="read the views, likes and replies of live stories and posts once; submit them if configured"
+        Command.SYNC, help="read the follower count and live media totals once and submit them if configured"
     )
     commands.add_parser(
         Command.LISTEN,
         help=f"read them every {POLL_SECONDS // 60} minutes until Ctrl-C; submit hourly if configured",
     )
-    commands.add_parser(Command.SUBMIT, help="send the recorded views, likes and replies to the statistics API once")
+    commands.add_parser(Command.SUBMIT, help="send saved follower and media totals without contacting Instagram")
     return parser
 
 
