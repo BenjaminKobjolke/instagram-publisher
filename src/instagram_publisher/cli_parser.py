@@ -73,7 +73,9 @@ def create_argument_parser() -> argparse.ArgumentParser:
         "carousel: a folder of images as one post; repost: like the button in the app",
     )
     publish.add_argument(
-        "--caption", help="text for reel, photo or carousel; a text file with the same name next to a file replaces it"
+        "--caption",
+        help="text for reel, photo or carousel; a file such as beach.instagram.txt or beach.txt "
+        "next to beach.jpg replaces it",
     )
     publish.add_argument("--dry-run", action="store_true", help="check the source without contacting Instagram")
     publish.add_argument(

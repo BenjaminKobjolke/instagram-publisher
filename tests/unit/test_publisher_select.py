@@ -113,6 +113,14 @@ def test_caption_file_wins_over_the_shared_caption(publisher: Publisher, images:
     assert [item.caption for item in selection] == ["shared", "Grüße 💚\nzwei", "notepad", ""]
 
 
+def test_instagram_caption_file_wins_over_the_general_one(publisher: Publisher, images: Path) -> None:
+    make_files(images, "1.jpg", "2.jpg")
+    for name in ("1.txt", "1.instagram.txt", "1.whatsapp.txt", "2.whatsapp.txt"):
+        (images / name).write_text(name, encoding="utf-8")
+    selection = publisher.select(images, UploadType.PHOTO, "shared")
+    assert [item.caption for item in selection] == ["1.instagram.txt", "shared"]
+
+
 def test_story_ignores_captions(publisher: Publisher, images: Path) -> None:
     make_files(images, "1.jpg")
     (images / "1.txt").write_bytes(b"\xff")

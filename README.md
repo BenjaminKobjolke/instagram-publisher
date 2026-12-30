@@ -157,8 +157,9 @@ Details: [docs/PUBLISHING.md](docs/PUBLISHING.md#accounts-and-renames).
 
 ## Captions
 
-Only Reels, photos and carousels have a caption. A UTF-8 text file with the same name next to a file, such as `beach.txt` for
-`beach.jpg`, replaces the text of `--caption`. A carousel uses the text file of its first image.
+Only Reels, photos and carousels have a caption. A UTF-8 text file with the same name next to a file replaces the text of
+`--caption`: for `beach.jpg` that is `beach.instagram.txt`, or `beach.txt` if there is none. WhatsApp Publisher reads
+`beach.whatsapp.txt`, so each platform can have its own text. A carousel uses the text file of its first image.
 `--caption` with `--as story` or `--as repost` is an error.
 
 ## Statistics API (optional)

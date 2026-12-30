@@ -1,6 +1,8 @@
 """Fixed values shared by the local Instagram tools."""
 
 CAPTION_SUFFIX = ".txt"
+# The first file that exists is the caption, so that other platforms can have a text of their own.
+CAPTION_SUFFIXES = (".instagram.txt", CAPTION_SUFFIX)
 # Keep each collection sync to a small batch of Instagram downloads.
 COLLECTION_POSTS_PER_RUN = 5
 

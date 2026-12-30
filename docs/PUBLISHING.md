@@ -217,9 +217,9 @@ downloading its media, so completed posts are available when the collection gets
 
 Only Reels, photos and carousels have a caption, with at most 2200 characters. For each file:
 
-1. If a text file with the same name exists, such as `beach.txt` for `beach.jpg`, its content is the caption, even when
-   it is empty. It must be UTF-8.
-2. Otherwise the text of `--caption` is used, or no caption without that option.
+1. If `beach.instagram.txt` exists for `beach.jpg`, its content is the caption, even when it is empty. It must be UTF-8.
+2. Otherwise the same applies to `beach.txt`.
+3. Otherwise the text of `--caption` is used, or no caption without that option.
 
 A carousel uses the caption of its first image. Text files of the other images are not read.
 

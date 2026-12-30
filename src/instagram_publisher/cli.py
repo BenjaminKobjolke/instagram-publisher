@@ -32,8 +32,6 @@ EXIT_OK = 0
 EXIT_FAILED = 1
 EXIT_INTERRUPTED = 130
 
-CAPTION_PREVIEW_CHARS = 40
-
 # Categories used for emoji, skin tones, joiners, variants, and spaces.
 _EMOJI_CATEGORIES = {"So", "Sk", "Cf", "Mn", "Zs"}
 
@@ -99,11 +97,10 @@ def _print_selection(selection: Iterable[SelectedFile], dry_run: bool = False, a
         if file.already_posted:
             print(f"skip  {file.path.name}")
         elif dry_run:
-            line = format_preview(file.path.name, file.expired_post_at, file.needs_shrinking, again=again)
-            if file.caption:
-                # Captions may have several lines; each file gets one.
-                line += f"  {' '.join(file.caption.split())[:CAPTION_PREVIEW_CHARS]}"
-            print(line)
+            preview = format_preview(
+                file.path.name, file.expired_post_at, file.needs_shrinking, again=again, caption=file.caption
+            )
+            print(preview)
 
 
 def _publish(publisher: Publisher, args: argparse.Namespace) -> int:

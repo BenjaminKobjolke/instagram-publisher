@@ -17,6 +17,7 @@ from publisher_library import (
     is_video,
     list_media,
     make_thumbnail,
+    read_caption,
     reject_repeats,
     report_progress,
     shrink_video,
@@ -27,6 +28,7 @@ from instagram_publisher.app_logger import AppLogger
 from instagram_publisher.confirmed_login import log_in
 from instagram_publisher.constants import (
     CAPTION_SUFFIX,
+    CAPTION_SUFFIXES,
     CAROUSEL_MAX_ITEMS,
     CAROUSEL_MIN_ITEMS,
     MAX_CAPTION_CHARS,
@@ -65,14 +67,9 @@ def _check_media(path: Path, upload_type: UploadType) -> None:
 def _read_caption(path: Path, kind: PostKind, fallback: str) -> str:
     if kind is PostKind.STORY:
         return ""
-    caption = fallback
-    caption_file = path.with_suffix(CAPTION_SUFFIX)
-    if caption_file.is_file():
-        try:
-            # "-sig" also accepts the byte order mark that some Windows editors write.
-            caption = caption_file.read_text(encoding="utf-8-sig").strip()
-        except UnicodeDecodeError:
-            raise PublishError(f"{caption_file.name}: the caption file is not UTF-8") from None
+    caption = read_caption(path, CAPTION_SUFFIXES)
+    if caption is None:
+        caption = fallback
     if len(caption) > MAX_CAPTION_CHARS:
         raise PublishError(f"{path.name}: the caption has {len(caption)} characters, at most {MAX_CAPTION_CHARS} fit")
     return caption
