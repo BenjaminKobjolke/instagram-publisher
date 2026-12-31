@@ -15,11 +15,11 @@ from instagram_publisher.constants import (
     SUBMIT_SECONDS,
 )
 from instagram_publisher.errors import InstagramError, SubmitError
-from instagram_publisher.models import InstagramRun, Totals
+from instagram_publisher.models import InstagramRun, PostKind, Totals
 from instagram_publisher.settings import Settings
 from instagram_publisher.store import PostStore
 from instagram_publisher.submitter import Submitter
-from tests.helpers import TEST_ACCOUNT, UNLINK_POSTS, add_media, run_sql, saved_totals
+from tests.helpers import NOW, TEST_ACCOUNT, UNLINK_POSTS, add_media, run_sql, saved_totals
 
 pytestmark = pytest.mark.usefixtures("clock")
 
@@ -198,6 +198,37 @@ def test_follower_failure_is_reported_separately_and_listen_recovers(
     assert submitter.mock_calls == [call.submit(), call.report_error("Follower count could not be updated")]
     latest = store.latest_followers(TEST_ACCOUNT.account_id)
     assert latest is not None and latest.followers == 0
+
+
+def test_listen_submits_on_schedule_after_post_insights_fail(
+    client: MagicMock,
+    store: PostStore,
+    settings: Settings,
+    submitter: MagicMock,
+    clock: MagicMock,
+    waited: list[int],
+) -> None:
+    add_media(store, "11", PostKind.POST)
+    clock.side_effect = lambda: NOW + waited[0]
+    client.post_totals.return_value = {"11": Totals(7, 5, 4)}
+    client.post_insights.side_effect = InstagramError("private error text")
+    client.login.side_effect = ["test_user"] * 5 + [KeyboardInterrupt]
+    submitted_at: list[int] = []
+    run = submitter.submit.return_value
+
+    def submit() -> InstagramRun:
+        submitted_at.append(waited[0])
+        assert saved_totals(store) == {"11": Totals(7, 5, 4)}
+        assert isinstance(run, InstagramRun)
+        return run
+
+    submitter.submit.side_effect = submit
+    with pytest.raises(KeyboardInterrupt):
+        Collector(client, store, settings, submitter).listen()
+    assert submitted_at == [0, SUBMIT_SECONDS]
+    assert client.post_insights.call_args_list == [call("11"), call("11")]
+    assert store.insights.last_attempt("11") == NOW + SUBMIT_SECONDS
+    submitter.report_error.assert_not_called()
 
 
 @pytest.mark.usefixtures("waited")

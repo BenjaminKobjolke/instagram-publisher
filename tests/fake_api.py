@@ -29,6 +29,7 @@ class FakeApi:
         self.names = {TEST_USER_ID: "test_user", OTHER_USER_ID: "other_user"}
         self.logins = 0
         self.reads: list[str] = []
+        self.post_insight_responses: dict[str, dict[str, object] | Exception] = {}
         self.uploads: list[tuple[str, str, str]] = []
         self.albums: list[list[str]] = []
         self.shares: list[tuple[str, str]] = []
@@ -93,6 +94,13 @@ class FakeApi:
     async def user_medias_paginated_v1(self, user_id: int, amount: int) -> tuple[list[Media], str]:
         self.reads.append("user_medias_paginated_v1")
         return [Media.model_construct(pk="2", media_type=1, like_count=5, comment_count=4)], ""
+
+    async def insights_media(self, media_pk: str) -> dict[str, object] | None:
+        self.reads.append("insights_media")
+        response = self.post_insight_responses.get(media_pk)
+        if isinstance(response, Exception):
+            raise response
+        return response
 
     async def direct_threads(self, amount: int) -> list[DirectThread]:
         self.reads.append("direct_threads")

@@ -3,9 +3,11 @@
 import asyncio
 import io
 import re
+import time
 from collections import Counter
 from collections.abc import Awaitable, Callable, Coroutine
 from contextlib import redirect_stdout
+from datetime import UTC, datetime
 from types import TracebackType
 from typing import Any, TypeVar, assert_never
 
@@ -29,6 +31,7 @@ from instagram_publisher.constants import (
     FEED_PAGE_SIZE,
     INBOX_THREADS,
     MEDIA_TYPE_VIDEO,
+    POST_INSIGHTS_UNAVAILABLE,
     REEL_SHARE_ITEM,
     REQUEST_DELAY_RANGE,
 )
@@ -42,9 +45,15 @@ from instagram_publisher.models import (
     Totals,
     Upload,
     normalize_username,
-    parse_story_reply,
+)
+from instagram_publisher.post_insights import (
+    PostInsights,
+    is_media_pk,
+    parse_post_insights,
+    post_insights_response_failed,
 )
 from instagram_publisher.settings import Settings
+from instagram_publisher.story_replies import parse_story_reply
 from instagram_publisher.story_viewers import read_story_counts
 
 Answer = TypeVar("Answer")
@@ -200,6 +209,25 @@ class InstagramClient:
             )
             for media in medias
         }
+
+    def post_insights(self, media_id: str) -> PostInsights | None:
+        """Read optional aggregate insights for one confirmed account's feed post."""
+        if not is_media_pk(media_id):
+            return None
+        account_id = self.verified_account.account_id
+
+        async def read() -> object:
+            with AppLogger.suppress_instagram_logs():
+                return await self.api.insights_media(media_id)
+
+        try:
+            response = self.run(read())
+        except (InstagramError, *MALFORMED_ANSWER, ValueError):
+            raise InstagramError(POST_INSIGHTS_UNAVAILABLE) from None
+        observed_at = datetime.fromtimestamp(time.time(), UTC)
+        if post_insights_response_failed(response):
+            raise InstagramError(POST_INSIGHTS_UNAVAILABLE)
+        return parse_post_insights(response, media_id=media_id, account_id=account_id, observed_at=observed_at)
 
     def story_replies(self) -> list[Reply]:
         """Read the replies to stories from the inbox and the message requests."""

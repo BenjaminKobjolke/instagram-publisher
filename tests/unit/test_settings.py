@@ -64,3 +64,17 @@ def test_half_configured_statistics_api_is_an_error(key: str) -> None:
 def test_statistics_api_url_needs_a_scheme() -> None:
     with pytest.raises(ConfigError, match="^IGP_STATISTICS_API_URL must start with http"):
         Settings.from_env(REQUIRED | STATISTICS | {"IGP_STATISTICS_API_URL": "api.test"})
+
+
+@pytest.mark.parametrize(("value", "enabled"), [(None, False), ("0", False), ("1", True)])
+def test_post_insights_submission_is_opt_in(value: str | None, enabled: bool) -> None:
+    env = REQUIRED | STATISTICS
+    if value is not None:
+        env["IGP_SUBMIT_POST_INSIGHTS"] = value
+    assert Settings.from_env(env).submit_post_insights is enabled
+
+
+@pytest.mark.parametrize("value", ["", " ", "true", "false", "2", "-1", "01", " 1 "])
+def test_invalid_post_insights_option_is_a_config_error(value: str) -> None:
+    with pytest.raises(ConfigError, match="^IGP_SUBMIT_POST_INSIGHTS must be 0 or 1"):
+        Settings.from_env(REQUIRED | {"IGP_SUBMIT_POST_INSIGHTS": value})

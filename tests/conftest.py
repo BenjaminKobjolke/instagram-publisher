@@ -14,7 +14,7 @@ from instagram_publisher.app_logger import AppLogger
 from instagram_publisher.collection_client import CollectionClient
 from instagram_publisher.collection_sync import CollectionSync
 from instagram_publisher.collector import Collector
-from instagram_publisher.constants import ENV_STATISTICS_API_KEY, ENV_STATISTICS_API_URL
+from instagram_publisher.constants import ENV_STATISTICS_API_KEY, ENV_STATISTICS_API_URL, ENV_SUBMIT_POST_INSIGHTS
 from instagram_publisher.instagram_client import InstagramClient
 from instagram_publisher.models import StoryCounts
 from instagram_publisher.publisher import Publisher
@@ -69,6 +69,7 @@ def set_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Callable[[], Pat
         db_path = tmp_path / "cli.sqlite3"
         for key in (ENV_STATISTICS_API_URL, ENV_STATISTICS_API_KEY):
             monkeypatch.delenv(key, raising=False)  # never submit to a real API
+        monkeypatch.delenv(ENV_SUBMIT_POST_INSIGHTS, raising=False)
         monkeypatch.setenv("DB_PATH", str(db_path))
         monkeypatch.setenv("IG_USERNAME", "test_user")
         monkeypatch.setenv("IG_PASSWORD", "test_password")
@@ -116,7 +117,14 @@ def api() -> MagicMock:
 
     mock.login.side_effect = login
     mock.account_info.return_value = make_account("test_user")
+    mock.insights_media.return_value = None
     return mock
+
+
+@pytest.fixture
+def real_client(settings: Settings, api: MagicMock) -> Iterator[InstagramClient]:
+    with InstagramClient(settings, api) as opened:
+        yield opened
 
 
 @pytest.fixture
@@ -128,6 +136,7 @@ def client() -> MagicMock:
     mock.story_replies.return_value = []
     mock.story_counts.return_value = StoryCounts(views=3, likes=1)
     mock.post_totals.return_value = {}
+    mock.post_insights.return_value = None
     return mock
 
 
@@ -140,6 +149,7 @@ def cli_client() -> Iterator[MagicMock]:
     opened.login.return_value = TEST_ACCOUNT.username
     opened.verified_account = TEST_ACCOUNT
     opened.follower_count.return_value = 1284
+    opened.post_insights.return_value = None
     with patch("instagram_publisher.cli.InstagramClient", autospec=True, return_value=opened):
         yield opened
 

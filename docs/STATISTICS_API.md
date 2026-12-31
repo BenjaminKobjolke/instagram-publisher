@@ -1,6 +1,6 @@
 # Statistics API Submission
 
-How follower totals, views, likes and replies get from this tool into the statistics dashboard. For setup, see the
+How follower totals, views, likes, replies and optional feed post insights get into the statistics dashboard. For setup, see the
 [README](../README.md#statistics-api-optional). For how they are recorded, see
 [PUBLISHING.md](PUBLISHING.md#what-the-numbers-mean).
 
@@ -38,6 +38,7 @@ submitted. When only one is set, every command stops with an error.
 
 - A failed follower read leaves existing readings intact and does not stop media collection or submission.
   The error report distinguishes it from failed media and follows the submission because a stored run clears errors.
+- A failed optional insight read leaves the last dated reading available and ordinary collection and submission continue.
 - When login fails, only the error report is sent. `listen` continues collecting every 15 minutes and checks
   for submission every hour. A rejected submission leaves the local readings available for the next run.
 
@@ -53,8 +54,8 @@ The API accepts 60 submissions per hour per network address, shared with all oth
 
 | Field | Content |
 |---|---|
-| `fetched_at` | Time of the run, UTC |
-| `posts` | `media_id`, `kind` (`story`, `post` or `repost`), `file_name`, `file_path`, `posted_at`, `views`, `likes`, `replies` |
+| `fetched_at` | UTC time when Publisher builds this run |
+| `posts` | `media_id`, `kind` (`story`, `post` or `repost`), `file_name`, `file_path`, `posted_at`, `views`, `likes`, `replies`, and optional `insights` on feed posts |
 | `daily` | `date`, `views`, `likes`, `replies`, `followers` |
 
 - A run covers the last 30 UTC days, today included, and only the account in `IG_USERNAME`. Posts from before a rename are
@@ -100,6 +101,36 @@ For example, this account has no posts and missed one day of readings.
 
 Success returns HTTP 201 with `{"stored":true}`. The dashboard reads the same daily fields from
 `GET /api/v1/instagram/{supplierId}/overview?days=3`.
+
+### Feed post insight readings
+
+When sharing is enabled, an eligible feed post can include its latest saved `insights` object. The same account and
+post date window still apply. The object contains `observed_at`, the original UTC response time with a trailing `Z`,
+and at least one of `reach`, `saves`, `shares`, `profile_visits`, `follows`, `reposts` and `average_watch_time_ms`.
+Each figure is a non-negative integer. An earlier insight reading can be sent in a later run with a newer `fetched_at`.
+
+For example, `{"observed_at":"2026-12-27T13:32:00Z","saves":4,"follows":0}` records four saves and zero follows.
+The share count is unavailable. The object contains aggregate figures only. See the [collection rules and privacy
+limits](PUBLISHING.md#feed-post-insights).
+
+The API applies the run freshness rule first. For an eligible run, a strictly newer insight observation replaces the
+whole saved reading for that supplier and media ID. Omitted, older or equal readings preserve it. Insight readings
+are separate from the views, likes and replies in `posts` and from all daily figures.
+
+### Enable or disable insight sharing
+
+1. Keep sharing off while deploying Statistics API support from #22182, commit
+   `5ae80066ddaa20f87a6fb7135247e9e1242abc25` or a newer revision containing it. Let normal database initialization
+   synchronize the schema, then confirm that `instagram_posts.insights_json` exists and is nullable in production.
+2. With the intended Instagram account and its supplier configured, run `start.bat stats` and compare the dated local
+   reading for a recent tracked Reel with the available figures in Instagram.
+3. Set `IGP_SUBMIT_POST_INSIGHTS=1` in Publisher's `.env`, run `start.bat submit` and restart any running `listen`.
+   Check that the authorized post list returns the figures and the original observation time. After deploying the dashboard
+   update from #22183, the same values appear under **Stories and posts**.
+
+`IGP_SUBMIT_POST_INSIGHTS` accepts `0` and `1` and defaults to `0` when absent. Set it back to `0` and restart `listen`
+to stop sending insight readings. Local collection and display continue, and both SQLite and the API retain their
+previously saved readings. The ordinary submission still runs for a configured supplier.
 
 ## Troubleshooting
 

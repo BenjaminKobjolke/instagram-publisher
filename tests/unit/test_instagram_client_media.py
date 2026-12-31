@@ -1,6 +1,6 @@
 """Posting and reading with InstagramClient; the login has its own tests."""
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -12,7 +12,6 @@ from instagram_publisher.app_logger import AppLogger
 from instagram_publisher.errors import InstagramError
 from instagram_publisher.instagram_client import InstagramClient
 from instagram_publisher.models import PostKind, Reply, RepostKind, StoryCounts, Totals, Upload
-from instagram_publisher.settings import Settings
 from tests.helpers import OTHER_USER_ID, make_account, make_media, make_thread, story_reply
 
 IMAGE = Path("a.jpg")
@@ -21,9 +20,8 @@ THUMBNAIL = Path("a.thumb.jpg")
 
 
 @pytest.fixture
-def client(settings: Settings, api: MagicMock) -> Iterator[InstagramClient]:
-    with InstagramClient(settings, api) as opened:
-        yield opened
+def client(real_client: InstagramClient) -> InstagramClient:
+    return real_client
 
 
 @pytest.mark.parametrize("count", [None, -1, True, 1.5, "12", 2**63])

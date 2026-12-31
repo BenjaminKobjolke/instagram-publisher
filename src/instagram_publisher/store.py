@@ -11,6 +11,7 @@ from typing import Any, cast
 
 from instagram_publisher.account_history import AccountHistory
 from instagram_publisher.errors import AppError
+from instagram_publisher.insight_store import InsightStore
 from instagram_publisher.models import (
     FollowerCount,
     Post,
@@ -22,6 +23,7 @@ from instagram_publisher.models import (
     RunDay,
     Totals,
 )
+from instagram_publisher.post_insights import PostInsights
 from instagram_publisher.store_schema import prepare_schema
 
 _POST_FIELDS = tuple(field.name for field in fields(Post))
@@ -39,6 +41,7 @@ class PostStore:
             self._db.close()
             raise
         self.history = AccountHistory(self._db)
+        self.insights = InsightStore(self._db)
 
     def __enter__(self) -> "PostStore":
         return self
@@ -148,16 +151,19 @@ class PostStore:
             "(SELECT json_array(t.views, t.likes, t.replies) FROM totals t "
             "WHERE t.media_id=p.media_id ORDER BY t.day DESC LIMIT 1), "
             "(SELECT json_group_array(text) FROM (SELECT text FROM replies r "
-            "WHERE r.media_id=p.media_id ORDER BY r.rowid)) "
+            "WHERE r.media_id=p.media_id ORDER BY r.rowid)), "
+            "(SELECT json_set(i.metrics_json, '$.observed_at', i.observed_at) FROM post_insights i "
+            "WHERE i.media_id=p.media_id ORDER BY i.day DESC LIMIT 1) "
             "FROM posts p WHERE ?1 IS NULL OR account_id = ?1 ORDER BY posted_at, rowid",
             (account_id,),
         )
         results: list[PostStats] = []
         for row in rows:
-            *post_row, totals_row, replies_json = row
+            *post_row, totals_row, replies_json, insights_json = row
             totals = Totals(*json.loads(totals_row)) if totals_row is not None else None
             reply_texts = tuple(json.loads(replies_json)) if replies_json is not None else ()
-            results.append(PostStats(self._post(post_row), totals, reply_texts))
+            insights = PostInsights.model_validate_json(insights_json) if insights_json is not None else None
+            results.append(PostStats(self._post(post_row), totals, reply_texts, insights))
         return results
 
     def daily_counts(self, account_id: str, since: str) -> list[RunDay]:

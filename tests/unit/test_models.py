@@ -7,7 +7,8 @@ from instagram_publisher.constants import (
     STORY_LIFETIME_SECONDS,
     STORY_MAX_VIDEO_SECONDS,
 )
-from instagram_publisher.models import PostKind, Reply, UploadType, parse_media_id, parse_story_reply
+from instagram_publisher.models import PostKind, Reply, UploadType
+from instagram_publisher.story_replies import parse_media_id, parse_story_reply
 
 
 def test_post_kind_lifetimes_are_exhaustive() -> None:

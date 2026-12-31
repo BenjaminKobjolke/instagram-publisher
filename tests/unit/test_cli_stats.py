@@ -1,15 +1,18 @@
 import os
 import sqlite3
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
 from instagram_publisher.cli import main
+from instagram_publisher.constants import ENV_STATISTICS_API_KEY, ENV_STATISTICS_API_URL
 from instagram_publisher.models import PostKind, Reply, Totals
+from instagram_publisher.post_insights import PostInsights
 from instagram_publisher.store import PostStore
-from tests.helpers import make_post, open_store
+from tests.helpers import NOW, make_post, open_store
 
 
 @pytest.fixture(autouse=True)
@@ -44,6 +47,56 @@ def test_stats_formats_latest_counters_and_hides_text_replies(
     assert "nice" not in output
     assert "🔥" not in output
     assert "💚" not in output
+
+
+@pytest.mark.usefixtures("clock")
+@pytest.mark.parametrize("offline", [True, False], ids=["offline", "online"])
+def test_stats_shows_the_original_post_insights_observation(
+    db_path: Path,
+    cli_client: MagicMock,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    offline: bool,
+) -> None:
+    observation = PostInsights(
+        observed_at=datetime(2027, 1, 14, 8, 4, 5, 123456, UTC),
+        reach=3026,
+        saves=4,
+        profile_visits=3,
+        follows=0,
+        reposts=2,
+        average_watch_time_ms=1234,
+    )
+    with open_store(db_path) as store:
+        store.add_post(make_post("11", kind=PostKind.POST, file_path="reel.mp4", posted_at=NOW - 86_460))
+        store.add_post(make_post("12", kind=PostKind.POST, file_path="photo.jpg"))
+        store.insights.save("11", observation)
+        store.save_totals("11", "2027-01-15", Totals(3484, 7, 2))
+        store.save_totals("12", "2027-01-15", Totals(None, 3, 0))
+    cli_client.post_totals.return_value = {"11": Totals(3572, 8, 3), "12": Totals(None, 3, 0)}
+    monkeypatch.setenv(ENV_STATISTICS_API_URL, "https://statistics.example.invalid")
+    monkeypatch.setenv(ENV_STATISTICS_API_KEY, "test-key")
+
+    with patch("instagram_publisher.cli.Submitter", autospec=True) as submitter:
+        assert main(["stats", "--offline"] if offline else ["stats"]) == 0
+    if offline:
+        assert cli_client.mock_calls == []
+        submitter.assert_not_called()
+        reel_totals = "3484 views  7 likes  2 replies"
+    else:
+        cli_client.post_totals.assert_called_once_with()
+        submitter.return_value.submit.assert_called_once_with()
+        reel_totals = "3572 views  8 likes  3 replies"
+
+    lines = capsys.readouterr().out.splitlines()
+    reel, observed, measurements, photo = lines[-4:]
+    assert observed == "  Insights observed at 2027-01-14 08:04:05.123456 UTC"
+    assert reel.endswith(f"reel.mp4  {reel_totals}")
+    assert measurements == (
+        "    3,026 accounts reached  4 saves  3 profile visits  0 new follows from this post  "
+        "2 reposts by others  1.234 s average watch time"
+    )
+    assert photo.endswith("photo.jpg  - views  3 likes  0 replies")
 
 
 def test_unknown_account_shows_no_data(db_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

@@ -1,3 +1,5 @@
+"""Exercise online and offline stats with the fake Instagram client and SQLite."""
+
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -68,3 +70,39 @@ def test_stats_refreshes_once_even_without_posts(
         assert run("submit") == ["0 posts and 1 days submitted"]
         assert requests[1].body == request.body
     assert (api.logins, api.loaded_sessions, api.reads) == (1, 0, ["user_info_v1"])
+
+
+@pytest.mark.usefixtures("clock")
+def test_stats_keeps_the_collected_reading_across_command_starts(
+    api: FakeApi, run: Callable[..., list[str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with open_store(tmp_path / "cli.sqlite3") as store:
+        store.add_post(make_post("2", kind=PostKind.POST, file_path="feed.jpg"))
+    api.post_insight_responses["2"] = {
+        "save_count": 4,
+        "inline_insights_node": {
+            "metrics": {"owner_account_follows_count": 0, "share_rate": 1.6, "average_watch_time_ms": 1250}
+        },
+    }
+
+    monkeypatch.setattr("instagram_publisher.submitter.fetched_at_now", lambda: "2027-01-15T08:00:00Z")
+    monkeypatch.setenv("IGP_STATISTICS_API_KEY", "supplier-secret")
+    with api_stub(201, {"stored": True}) as (url, requests):
+        monkeypatch.setenv("IGP_STATISTICS_API_URL", url)
+        online = run("stats")
+        assert run("stats") == online
+        assert api.reads.count("insights_media") == 1
+        instagram_activity = (api.logins, api.loaded_sessions, api.reads.copy())
+        assert run("stats", "--offline") == online
+        assert (api.logins, api.loaded_sessions, api.reads) == instagram_activity
+
+    assert online[3:] == [
+        f"{format_local_time(NOW)}  post   feed.jpg  - views  5 likes  4 replies",
+        "  Insights observed at 2027-01-15 08:00:00 UTC",
+        "    4 saves  0 new follows from this post  1.250 s average watch time",
+    ]
+    first, second = requests
+    assert first.body == second.body
+    (post,) = first.body["posts"]
+    assert post["media_id"] == "2"
+    assert "insights" not in post

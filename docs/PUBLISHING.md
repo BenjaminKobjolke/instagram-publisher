@@ -1,7 +1,7 @@
 # Publishing and Tracking
 
 How the tool posts images and videos to Instagram, shares existing posts, downloads saved collections, and records
-followers, views, likes and replies.
+followers, views, likes, replies and available feed post insights.
 For setup, the command overview and the warning about the private API, see the [README](../README.md).
 
 Not everything here has been seen with a real account yet, see [Not yet confirmed](#not-yet-confirmed).
@@ -15,7 +15,7 @@ Not everything here has been seen with a real account yet, see [Not yet confirme
 | `publish <file or folder> --as <type>` | Until all files are posted | A login, then one upload per file, or one for a whole carousel | Session file, `accounts`, `posts` |
 | `publish <link> --as story`, `publish <link or file> --as repost` | Once | A login, then the details of the post and one share | Session file, `accounts`, `reposts` |
 | `sync-collections <path> [--limit N]` | One collection per run | A login, then the collection list, the selected collection's posts and missing media | Session file, collection folder with photos, videos and captions |
-| `sync` | Once, then submits once if configured | A login, the follower total, viewers and chats for stories, the newest own posts for feed posts | Session file, `accounts`, `follower_counts`, `replies`, `totals` |
+| `sync` | Once, then submits once if configured | A login, the follower total, viewers and chats for stories, the newest own feed posts, and up to two feed post insight reads | Session file, `accounts`, `follower_counts`, `replies`, `totals`, `post_insights`, `post_insight_attempts` |
 | `listen` | Until Ctrl-C, submits every hour if configured | The same as `sync`, every 15 minutes | The same as `sync` |
 | `stats` | Once, then prints the account report | The same as `sync` | The same as `sync` |
 | `stats --offline` | Once | Nothing, reads the database only | Nothing |
@@ -275,6 +275,41 @@ a reading stay unknown. Renaming the account keeps these readings with its perma
 - **Feed posts** are read from the 30 newest posts of the account. An older one is reported as
   `Post not found among the newest posts of the account` and keeps its last numbers.
 
+### Feed post insights
+
+Instagram provides per-post insights to professional accounts. The signed-in account must own the tracked Reel, photo
+or carousel, and Instagram may return only some measurements. Each `sync`, online `stats` or `listen` refresh saves the
+ordinary counters first. It then tries up to two separate insight reads for live, locally tracked posts found on the
+same page of 30 posts. Posts never tried come first, followed by those tried least recently, with newer posts first on
+ties. Each post can be tried once per hour, including failed attempts. The cooldown is saved in SQLite and carries over
+to the next command or restart. The request budget counts calls to aiograpi's insights method.
+
+Both versions of `stats` show the latest successful reading below its post with the UTC time when Publisher received
+it. A newer refresh can update the ordinary counters while the earlier insight time stays visible. A measured zero is
+shown and an unavailable figure is omitted. Each newer reading replaces the whole set of measurements for its UTC day.
+An empty or failed read keeps the last successful reading. An access or service error stops insight reads for that round
+while ordinary statistics and configured submission continue.
+
+| Measurement | What Publisher uses |
+|---|---|
+| Accounts reached | The reported reach count. A Reel's views count plays separately. |
+| Saves and shares | Explicit aggregate counts. A share rate alone leaves shares unavailable. |
+| Profile visits and new follows from this post | Counts attributed to that post. The account's follower total is separate. |
+| Reposts by others | An explicit aggregate repost count. |
+| Average watch time | An explicit average in milliseconds, shown in seconds in `stats`. |
+
+These are supported when the corresponding measurements arrive. The exact figures available on the live account
+still need a comparison with Instagram's Overview, Engagement and Audience tabs. Publisher leaves out skip and interaction
+rates, traffic sources, audience splits by follower status, age, country and gender, views over time, retention and
+when people liked the Reel. It does not derive these from account totals or from the daily gains.
+
+Insight storage and submission contain only validated aggregates and their observation time. Raw responses and
+individual audience information are excluded. The warning for an unavailable reading is generic. At `LOG_LEVEL=DEBUG`,
+insight diagnostics contain recognized field groups and value types only.
+
+Local collection and display are available with sharing off. See the [Statistics API rollout and
+rollback steps](STATISTICS_API.md#enable-or-disable-insight-sharing).
+
 ### Why the numbers are totals per day
 
 Instagram gives only the current total and no time per view or like. The tool therefore stores one row per post and day
@@ -338,8 +373,8 @@ Earlier versions stored only the name. The first command that opens such a datab
 as an empty column. This happens completely or not at all, and posts, replies and totals stay as they are. An earlier
 version of the tool can no longer open the file afterwards, so copy it first if you may want to go back.
 
-Databases that already have account numbers gain any missing `reposts` and `follower_counts` tables in the
-same transaction, even on a dry run or offline report. Existing links remain valid.
+Databases that already have account numbers gain any missing `reposts`, `follower_counts`, `post_insights` and
+`post_insight_attempts` tables in the same transaction, even on a dry run or offline report. Existing links remain valid.
 
 The tool does not guess whose posts these are, because a name can change its owner. You link each name once:
 
@@ -393,6 +428,7 @@ The three collection operations are in `collection_client.py`.
 | Share a post to the story | `media_share_to_story`, which also makes the black background |
 | Views and likes of a story | `private_request("media/<id>/list_reel_media_viewer/")`, all pages, counting the viewers and their `has_liked` |
 | Views, likes and comments of feed posts | `user_medias_paginated_v1`, one page of 30 posts |
+| Optional insights of a feed post | `insights_media`, using its numeric media ID |
 | Story replies | `direct_threads` and `direct_pending_inbox`, messages of the type `reel_share` |
 | List saved collections | `private_request("collections/list/")`, with pagination |
 | List the posts in a collection | `collection_medias_v1_chunk`, one page at a time |
@@ -410,6 +446,9 @@ SQLite file at `DB_PATH`. The tool upgrades a database from its own earlier vers
 | `replies` | `media_id`, `reply_id`, `text` | `media_id`, `reply_id` |
 | `totals` | `media_id`, `day`, `views`, `likes`, `replies` | `media_id`, `day` |
 | `reposts` | `account_id`, `kind`, `code`, `reposted_at` | `account_id`, `kind`, `code` |
+| `follower_counts` | `account_id`, `day`, `followers`, `observed_at` | `account_id`, `day` |
+| `post_insights` | `media_id`, `day`, `observed_at`, `metrics_json` | `media_id`, `day` |
+| `post_insight_attempts` | `media_id`, `attempted_at` | `media_id` |
 
 - `media_id` is Instagram's number of the post, without the user ID that some answers append.
 - `account_id` is Instagram's permanent number of the account. In `posts` it is empty until an old post is linked.
@@ -495,9 +534,10 @@ All in `src/instagram_publisher/`: `cli.py` (command dispatch and output), `cli_
 `collector.py` (`sync` and `listen`), `submitter.py` (`submit`),
 `collection_client.py` (saved collections and media requests), `collection_sync.py` (saving collection files),
 `instagram_client.py` (aiograpi), `story_viewers.py` (views and likes of a story),
+`story_replies.py` (validation of replies),
 `store.py` (SQLite), `store_schema.py` (tables and upgrade),
 `account_history.py` (account numbers and `link-history`), `confirmed_login.py` (login that saves the account number),
-`models.py` (typed records and validation of replies), `settings.py` (`.env` values), `constants.py` (limits),
+`models.py` (typed records), `settings.py` (`.env` values), `constants.py` (limits),
 `app_logger.py` (log), `errors.py` (expected failures and the messages for errors of aiograpi).
 
 File listing and checks, the hash and repeat check, progress messages and ffmpeg are in

@@ -38,6 +38,9 @@ MEDIA_TYPE_VIDEO = 2
 # Chats per inbox call and own posts per poll: one page each, to keep the number of requests low.
 INBOX_THREADS = 20
 FEED_PAGE_SIZE = 30
+POST_INSIGHTS_PER_REFRESH = 2
+POST_INSIGHTS_COOLDOWN_SECONDS = 60 * 60
+POST_INSIGHTS_UNAVAILABLE = "Post insights unavailable"
 
 # Reading more often could get the account flagged as automated.
 POLL_SECONDS = 15 * 60
@@ -65,6 +68,7 @@ ENV_SESSION_PATH = "SESSION_PATH"
 ENV_LOG_LEVEL = "LOG_LEVEL"
 ENV_STATISTICS_API_URL = "IGP_STATISTICS_API_URL"
 ENV_STATISTICS_API_KEY = "IGP_STATISTICS_API_KEY"
+ENV_SUBMIT_POST_INSIGHTS = "IGP_SUBMIT_POST_INSIGHTS"
 
 SUPPLIER_TYPE = "instagram"
 # UTC days sent per run, today included.

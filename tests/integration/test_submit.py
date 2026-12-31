@@ -4,6 +4,7 @@ import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 from statistics_api_supplier.testing import api_stub
@@ -22,6 +23,7 @@ from tests.helpers import (
     make_files,
     make_post,
     open_store,
+    query,
     run_sql,
 )
 
@@ -191,3 +193,81 @@ def test_submit_sends_old_and_new_posts_of_a_renamed_account(
     assert posts == [[old_post], [old_post, ("1", 1, 1, 1)]]
     assert days == [[*old_days, ("2027-01-15", 0, 0, 0)], [*old_days, ("2027-01-15", 1, 1, 1)]]
     assert requests[2].body == requests[1].body
+
+
+def test_submit_preserves_the_original_reading_after_an_optional_failure(
+    api: FakeApi,
+    clock: MagicMock,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    path = tmp_path / "cli.sqlite3"
+    with open_store(path) as store:
+        store.add_post(make_post("2", kind=PostKind.POST))
+
+    audience_detail = "synthetic-individual-audience-detail"
+    failure_detail = "synthetic-private-insights-error"
+    api.post_insight_responses["2"] = {
+        "save_count": 4,
+        "inline_insights_node": {
+            "metrics": {"owner_account_follows_count": 0, "reach_count": audience_detail, "share_rate": 1.6},
+            "audience_detail": {"viewer": audience_detail},
+        },
+    }
+    monkeypatch.setenv("LOG_LEVEL", "DEBUG")
+    assert main(["sync"]) == 0
+    captured = capsys.readouterr()
+    assert captured.out == "1 media updated, 0 failed, followers: 1,284\n"
+    assert "Post insight field types" in captured.err
+    assert audience_detail not in captured.err
+    assert "audience_detail" not in captured.err
+
+    clock.return_value = NOW + 86_400
+    api.post_insight_responses["2"] = RuntimeError(failure_detail)
+    monkeypatch.setattr(
+        "instagram_publisher.submitter.fetched_at_now",
+        lambda: datetime.fromtimestamp(clock.return_value, UTC).isoformat(),
+    )
+    monkeypatch.setenv("IGP_STATISTICS_API_KEY", "supplier-secret")
+    monkeypatch.setenv("IGP_SUBMIT_POST_INSIGHTS", "1")
+    with api_stub(201, {"stored": True}) as (url, requests):
+        monkeypatch.setenv("IGP_STATISTICS_API_URL", url)
+        assert main(["sync"]) == 0
+        captured = capsys.readouterr()
+        assert captured.out.splitlines() == [
+            "1 media updated, 0 failed, followers: 1,284",
+            "1 posts and 2 days submitted",
+        ]
+        assert "Post insights unavailable" in captured.err
+        assert failure_detail not in captured.err
+        assert api.reads.count("insights_media") == 2
+        instagram_activity = (api.logins, api.loaded_sessions, api.reads.copy())
+
+        clock.return_value += 60
+        assert main(["submit"]) == 0
+        monkeypatch.setenv("IGP_SUBMIT_POST_INSIGHTS", "0")
+        assert main(["submit"]) == 0
+        assert main(["stats", "--offline"]) == 0
+        assert (api.logins, api.loaded_sessions, api.reads) == instagram_activity
+        assert "Insights observed at 2027-01-15 08:00:00 UTC" in capsys.readouterr().out
+
+    refreshed, submitted, disabled = requests
+    assert [request.path for request in requests] == ["/api/v1/instagram/runs"] * 3
+    assert refreshed.body["fetched_at"] == "2027-01-16T08:00:00+00:00"
+    assert submitted.body["fetched_at"] == disabled.body["fetched_at"] == "2027-01-16T08:01:00+00:00"
+    assert refreshed.body["posts"] == submitted.body["posts"]
+    (post,) = submitted.body["posts"]
+    assert post["insights"] == {"observed_at": "2027-01-15T08:00:00Z", "saves": 4, "follows": 0}
+    assert disabled.body["posts"] == [{key: value for key, value in post.items() if key != "insights"}]
+    expected_days = [
+        {"date": "2027-01-15", "views": 0, "likes": 5, "replies": 4, "followers": 1284},
+        {"date": "2027-01-16", "views": 0, "likes": 0, "replies": 0, "followers": 1284},
+    ]
+    assert submitted.body["daily"] == refreshed.body["daily"] == disabled.body["daily"] == expected_days
+    assert query(path, "SELECT media_id, attempted_at FROM post_insight_attempts") == [("2", NOW + 86_400)]
+    assert query(path, "SELECT media_id, day FROM post_insights") == [("2", "2027-01-15")]
+    stored_bytes = path.read_bytes()
+    for private_text in (audience_detail, failure_detail):
+        assert private_text.encode() not in stored_bytes
+        assert all(private_text not in str(request.body) for request in requests)

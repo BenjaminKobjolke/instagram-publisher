@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from instagram_publisher.errors import AppError
-from instagram_publisher.models import Post, PostKind, PostStats, Totals
+from instagram_publisher.models import Post, PostKind, PostStats, Repost, RepostKind, Totals
 from instagram_publisher.store import PostStore
 from tests.helpers import (
     LEGACY_DATABASE,
@@ -22,6 +22,7 @@ from tests.helpers import (
 )
 
 SCHEMA_QUERY = "SELECT type, name, tbl_name FROM sqlite_master ORDER BY type, name"
+INSIGHT_TABLES = ("post_insights", "post_insight_attempts")
 # What the version before the reposts did to an old database, with the posts of both accounts linked.
 ACCOUNT_UPGRADE = """
 CREATE TABLE accounts (account_id TEXT NOT NULL PRIMARY KEY, username TEXT UNIQUE);
@@ -67,26 +68,76 @@ def linked_db(tmp_path: Path) -> Path:
     return path
 
 
+@pytest.fixture
+def follower_db(linked_db: Path) -> Path:
+    """Recreate the last schema before insights, with data in all six tables."""
+    with PostStore(linked_db) as store:
+        store.save_followers("7", 0, NOW)
+        store.save_repost(Repost("7", RepostKind.REPOST, "code", 123))
+    for table in INSIGHT_TABLES:
+        run_sql(linked_db, f"DROP TABLE IF EXISTS {table};")
+    return linked_db
+
+
 def test_fresh_and_upgraded_databases_have_the_same_schema(tmp_path: Path, legacy_db: Path, linked_db: Path) -> None:
     fresh = tmp_path / "fresh.sqlite3"
     for path in (fresh, legacy_db, linked_db):
         open_and_close(path)
     for upgraded in (legacy_db, linked_db):
         assert query(fresh, SCHEMA_QUERY) == query(upgraded, SCHEMA_QUERY)
-        for table in ("accounts", "posts", "replies", "reposts", "totals", "follower_counts"):
+        for table in ("accounts", "posts", "replies", "reposts", "totals", "follower_counts", *INSIGHT_TABLES):
             assert columns(fresh, table) == columns(upgraded, table) != []
     assert ("index", "posts_account_id", "posts") in query(fresh, SCHEMA_QUERY)
 
 
-def test_upgrade_from_repost_schema_preserves_history(linked_db: Path) -> None:
-    open_and_close(linked_db)
-    run_sql(linked_db, "DROP TABLE follower_counts; INSERT INTO reposts VALUES ('7', 'repost', 'code', 123);")
-    with PostStore(linked_db) as store:
+def test_upgrade_from_repost_schema_preserves_history(follower_db: Path) -> None:
+    run_sql(follower_db, "DROP TABLE follower_counts;")
+    with PostStore(follower_db) as store:
         store.save_followers("7", 0, NOW)
         with pytest.raises(sqlite3.IntegrityError):
             store.save_followers("missing", 2, NOW)
-    assert query(linked_db, "SELECT * FROM reposts") == [("7", "repost", "code", 123)]
-    assert query(linked_db, "SELECT day FROM follower_counts") == [("2027-01-15",)]
+    assert query(follower_db, "SELECT * FROM reposts") == [("7", "repost", "code", 123)]
+    assert query(follower_db, "SELECT day FROM follower_counts") == [("2027-01-15",)]
+
+
+def test_upgrade_from_follower_schema_preserves_history(follower_db: Path) -> None:
+    queries = (
+        *LEGACY_QUERIES,
+        "SELECT media_id, account_id FROM posts ORDER BY rowid",
+        "SELECT * FROM accounts",
+        "SELECT * FROM reposts",
+        "SELECT * FROM follower_counts",
+    )
+    before = [query(follower_db, sql) for sql in queries]
+    with PostStore(follower_db) as store:
+        assert all(entry.insights is None for entry in store.stats())
+        assert store.insights.last_attempt("AAA") is None
+    assert [query(follower_db, sql) for sql in queries] == before
+    for table in INSIGHT_TABLES:
+        assert columns(follower_db, table)
+        assert query(follower_db, f"SELECT * FROM {table}") == []
+    assert query(follower_db, "PRAGMA foreign_key_check") == []
+
+
+def test_failed_insight_migration_rolls_back_both_tables(follower_db: Path) -> None:
+    run_sql(follower_db, "CREATE INDEX post_insight_attempts ON posts(account);")
+    before = follower_db.read_bytes()
+    with pytest.raises(sqlite3.OperationalError, match="post_insight_attempts"):
+        open_and_close(follower_db)
+    assert follower_db.read_bytes() == before
+    assert columns(follower_db, "post_insights") == []
+
+    run_sql(follower_db, "DROP INDEX post_insight_attempts;")
+    open_and_close(follower_db)
+    assert all(columns(follower_db, table) for table in INSIGHT_TABLES)
+
+
+def test_concurrent_opens_upgrade_the_follower_schema(follower_db: Path) -> None:
+    with ThreadPoolExecutor(4) as pool:
+        assert list(pool.map(open_and_close, [follower_db] * 8)) == [None] * 8
+    assert all(columns(follower_db, table) for table in INSIGHT_TABLES)
+    assert query(follower_db, "SELECT * FROM reposts") == [("7", "repost", "code", 123)]
+    assert query(follower_db, "SELECT followers FROM follower_counts") == [(0,)]
 
 
 def test_upgrade_keeps_every_row_in_order_without_an_owner(legacy_db: Path) -> None:

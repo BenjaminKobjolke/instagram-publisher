@@ -8,7 +8,7 @@ from statistics_api_supplier import ApiSubmitError, StatisticsApiClient, Supplie
 
 from instagram_publisher.constants import POST_LINK, SUBMIT_DAYS, SUPPLIER_TYPE
 from instagram_publisher.errors import AppError, SubmitError
-from instagram_publisher.models import InstagramRun, RepostKind, RunDay, RunPost
+from instagram_publisher.models import InstagramRun, PostKind, RepostKind, RunDay, RunPost
 from instagram_publisher.store import PostStore
 
 
@@ -16,7 +16,9 @@ def _utc(timestamp: int) -> datetime:
     return datetime.fromtimestamp(timestamp, UTC)
 
 
-def build_run(store: PostStore, account_id: str, fetched_at: str) -> InstagramRun:
+def build_run(
+    store: PostStore, account_id: str, fetched_at: str, *, submit_post_insights: bool = False
+) -> InstagramRun:
     """Collect the last SUBMIT_DAYS UTC days, without any reply text; never-synced posts are left out."""
     today = datetime.fromisoformat(fetched_at).astimezone(UTC).date()
     window_start = today - timedelta(days=SUBMIT_DAYS - 1)
@@ -35,6 +37,7 @@ def build_run(store: PostStore, account_id: str, fetched_at: str) -> InstagramRu
             views=entry.totals.views,
             likes=entry.totals.likes,
             replies=entry.totals.replies,
+            insights=entry.insights if submit_post_insights and entry.post.kind is PostKind.POST else None,
         )
         for entry in stats
         if entry.totals is not None and is_recent(entry.post.posted_at)
@@ -68,10 +71,13 @@ def build_run(store: PostStore, account_id: str, fetched_at: str) -> InstagramRu
 
 
 class Submitter:
-    def __init__(self, config: SupplierConfig, store: PostStore, username: str) -> None:
+    def __init__(
+        self, config: SupplierConfig, store: PostStore, username: str, *, submit_post_insights: bool = False
+    ) -> None:
         self._client = StatisticsApiClient(config, SUPPLIER_TYPE)
         self._store = store
         self._username = username
+        self._submit_post_insights = submit_post_insights
 
     def submit(self) -> InstagramRun:
         """Send one run, without a retry, and return it."""
@@ -80,7 +86,9 @@ class Submitter:
             account = self._store.history.resolve(self._username)
             fetched_at = fetched_at_now()
             run = (
-                build_run(self._store, account.account_id, fetched_at) if account else InstagramRun(fetched_at, [], [])
+                build_run(self._store, account.account_id, fetched_at, submit_post_insights=self._submit_post_insights)
+                if account
+                else InstagramRun(fetched_at, [], [])
             )
             self._client.submit_run(run.to_json())
         except (AppError, ApiSubmitError, OSError, HTTPException) as error:

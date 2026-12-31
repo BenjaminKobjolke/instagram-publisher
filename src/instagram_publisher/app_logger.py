@@ -3,8 +3,17 @@
 import json
 import logging
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 from instagram_publisher.constants import AIOGRAPI_LOGGERS
+
+_SUPPRESS_INSTAGRAM_LOGS = ContextVar("suppress_instagram_logs", default=False)
+
+
+def _allow_instagram_log(_record: logging.LogRecord) -> bool:
+    return not _SUPPRESS_INSTAGRAM_LOGS.get()
 
 
 class _JsonFormatter(logging.Formatter):
@@ -31,6 +40,18 @@ class AppLogger:
             logger.handlers = [handler]
             logger.propagate = False
             logger.setLevel(logging.ERROR)
+
+    @staticmethod
+    @contextmanager
+    def suppress_instagram_logs() -> Iterator[None]:
+        """Block aiograpi's raw diagnostics for the current request context."""
+        for name in AIOGRAPI_LOGGERS:
+            logging.getLogger(name).addFilter(_allow_instagram_log)
+        token = _SUPPRESS_INSTAGRAM_LOGS.set(True)
+        try:
+            yield
+        finally:
+            _SUPPRESS_INSTAGRAM_LOGS.reset(token)
 
     @classmethod
     def debug(cls, message: str, **context: object) -> None:

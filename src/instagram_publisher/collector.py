@@ -1,15 +1,23 @@
 """Collect follower totals and live media statistics per UTC day and submit them hourly."""
 
+import sqlite3
 import time
 from collections.abc import Sequence
 from datetime import UTC, datetime
 
 from instagram_publisher.app_logger import AppLogger
 from instagram_publisher.confirmed_login import log_in
-from instagram_publisher.constants import MAX_WAIT_SECONDS, POLL_SECONDS, SUBMIT_SECONDS
+from instagram_publisher.constants import (
+    MAX_WAIT_SECONDS,
+    POLL_SECONDS,
+    POST_INSIGHTS_PER_REFRESH,
+    POST_INSIGHTS_UNAVAILABLE,
+    SUBMIT_SECONDS,
+)
 from instagram_publisher.errors import AppError, InstagramError, SubmitError
 from instagram_publisher.instagram_client import InstagramClient
 from instagram_publisher.models import Post, PostKind, SyncResult, Totals
+from instagram_publisher.post_insights import is_media_pk
 from instagram_publisher.settings import Settings
 from instagram_publisher.store import PostStore
 from instagram_publisher.submitter import Submitter
@@ -38,7 +46,9 @@ class Collector:
         day = datetime.fromtimestamp(now, UTC).date().isoformat()
         live = self._store.live_posts(account.account_id, now)
         synced = self._sync_stories([post for post in live if post.kind is PostKind.STORY], day)
-        synced += self._sync_posts([post for post in live if post.kind is PostKind.POST], day)
+        matched_posts = self._sync_posts([post for post in live if post.kind is PostKind.POST], day)
+        self._sync_post_insights(matched_posts)
+        synced += len(matched_posts)
         return SyncResult(synced, len(live) - synced, followers)
 
     def listen(self) -> None:
@@ -101,19 +111,36 @@ class Collector:
         for reply in replies:
             self._store.save_reply(reply)
 
-    def _sync_posts(self, posts: Sequence[Post], day: str) -> int:
+    def _sync_posts(self, posts: Sequence[Post], day: str) -> list[str]:
         if not posts:
-            return 0
+            return []
         try:
             totals = self._client.post_totals()
         except InstagramError as error:
             AppLogger.warning("Posts not updated", error=error)
-            return 0
-        synced = 0
+            return []
+        matched: list[str] = []
         for post in posts:
-            if post.media_id not in totals:
+            reading = totals.get(post.media_id)
+            if reading is None:
                 AppLogger.warning("Post not found among the newest posts of the account", file=post.file_path)
                 continue
-            self._store.save_totals(post.media_id, day, totals[post.media_id])
-            synced += 1
-        return synced
+            self._store.save_totals(post.media_id, day, reading)
+            matched.append(post.media_id)
+        return matched
+
+    def _sync_post_insights(self, matched_posts: Sequence[str]) -> None:
+        candidates = [media_id for media_id in matched_posts if is_media_pk(media_id)]
+        try:
+            for _ in range(min(POST_INSIGHTS_PER_REFRESH, len(candidates))):
+                media_id = self._store.insights.claim_next_attempt(candidates, int(time.time()))
+                if media_id is None:
+                    return
+                candidates.remove(media_id)
+                reading = self._client.post_insights(media_id)
+                if reading is None:
+                    AppLogger.warning(POST_INSIGHTS_UNAVAILABLE)
+                else:
+                    self._store.insights.save(media_id, reading)
+        except (InstagramError, sqlite3.Error):
+            AppLogger.warning(POST_INSIGHTS_UNAVAILABLE)

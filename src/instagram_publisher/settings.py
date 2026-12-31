@@ -14,6 +14,7 @@ from instagram_publisher.constants import (
     ENV_SESSION_PATH,
     ENV_STATISTICS_API_KEY,
     ENV_STATISTICS_API_URL,
+    ENV_SUBMIT_POST_INSIGHTS,
 )
 from instagram_publisher.errors import ConfigError
 
@@ -31,6 +32,7 @@ class Settings:
     session_path: Path
     log_level: str = DEFAULT_LOG_LEVEL
     statistics_api: SupplierConfig | None = None  # None: nothing is submitted
+    submit_post_insights: bool = False
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> "Settings":
@@ -52,6 +54,9 @@ class Settings:
         statistics_api = None
         if any(env.get(key, "").strip() for key in (ENV_STATISTICS_API_URL, ENV_STATISTICS_API_KEY)):
             statistics_api = SupplierConfig(required_url(ENV_STATISTICS_API_URL), required(ENV_STATISTICS_API_KEY))
+        submit_post_insights = env.get(ENV_SUBMIT_POST_INSIGHTS, "0")
+        if submit_post_insights not in ("0", "1"):
+            raise ConfigError(f"{ENV_SUBMIT_POST_INSIGHTS} must be 0 or 1")
         return cls(
             Path(required(ENV_DB_PATH)),
             required(ENV_IG_USERNAME),
@@ -59,4 +64,5 @@ class Settings:
             Path(required(ENV_SESSION_PATH)),
             log_level,
             statistics_api,
+            submit_post_insights == "1",
         )

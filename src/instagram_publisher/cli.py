@@ -7,6 +7,7 @@ import sqlite3
 import sys
 import unicodedata
 from collections.abc import Iterable, Sequence
+from decimal import Decimal
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -22,6 +23,7 @@ from instagram_publisher.constants import ENV_STATISTICS_API_KEY, ENV_STATISTICS
 from instagram_publisher.errors import AppError, ConfigError
 from instagram_publisher.instagram_client import InstagramClient
 from instagram_publisher.models import PostKind, RepostKind, SelectedFile, UploadType
+from instagram_publisher.post_insights import PostInsights
 from instagram_publisher.publisher import Publisher
 from instagram_publisher.reposter import Reposter, is_link, post_code
 from instagram_publisher.settings import DEFAULT_LOG_LEVEL, ENV_FILE, Settings
@@ -39,6 +41,18 @@ _EMOJI_CATEGORIES = {"So", "Sk", "Cf", "Mn", "Zs"}
 def _is_emoji_only(text: str) -> bool:
     categories = {unicodedata.category(char) for char in text}
     return "So" in categories and categories <= _EMOJI_CATEGORIES
+
+
+def _print_post_insights(insights: PostInsights) -> None:
+    observed_at = insights.observed_at.replace(tzinfo=None).isoformat(sep=" ")
+    print(f"  Insights observed at {observed_at} UTC")
+    measurements: dict[str, int] = insights.model_dump(exclude={"observed_at"}, exclude_none=True)
+    parts = []
+    for metric, value in measurements.items():
+        label = PostInsights.model_fields[metric].title or metric.replace("_", " ")
+        displayed = f"{Decimal(value) / 1000:,.3f} s" if metric == "average_watch_time_ms" else f"{value:,}"
+        parts.append(f"{displayed} {label}")
+    print("    " + "  ".join(parts))
 
 
 def _stats(store: PostStore, username: str) -> None:
@@ -65,6 +79,8 @@ def _stats(store: PostStore, username: str) -> None:
         else:
             line += "  not synced yet"
         print(line)
+        if entry.insights is not None:
+            _print_post_insights(entry.insights)
 
 
 def _ask_code(prompt: str) -> str:
@@ -190,7 +206,11 @@ def _run(args: argparse.Namespace, settings: Settings) -> int:
         if args.command == Command.LINK_HISTORY:
             return _link_history(store.history, settings.username, args)
         api = settings.statistics_api
-        submitter = Submitter(api, store, settings.username) if api else None
+        submitter = (
+            Submitter(api, store, settings.username, submit_post_insights=settings.submit_post_insights)
+            if api
+            else None
+        )
         if args.command == Command.SUBMIT:
             return _submit(submitter)
         with InstagramClient(settings) as client:

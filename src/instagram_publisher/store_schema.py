@@ -56,7 +56,7 @@ _REPOST_STATEMENTS = (
 )
 _ACCOUNT_STATEMENTS = _LEGACY_STATEMENTS + _UPGRADE_STATEMENTS
 _WITH_REPOSTS = _ACCOUNT_STATEMENTS + _REPOST_STATEMENTS
-_ALL_STATEMENTS = _WITH_REPOSTS + (
+_WITH_FOLLOWERS = _WITH_REPOSTS + (
     """
     CREATE TABLE follower_counts (
         account_id TEXT NOT NULL REFERENCES accounts(account_id),
@@ -64,6 +64,23 @@ _ALL_STATEMENTS = _WITH_REPOSTS + (
         followers INTEGER NOT NULL CHECK (followers >= 0),
         observed_at INTEGER NOT NULL,
         PRIMARY KEY (account_id, day)
+    )
+    """,
+)
+_ALL_STATEMENTS = _WITH_FOLLOWERS + (
+    """
+    CREATE TABLE post_insights (
+        media_id TEXT NOT NULL REFERENCES posts(media_id),
+        day TEXT NOT NULL,
+        observed_at TEXT NOT NULL,
+        metrics_json TEXT NOT NULL,
+        PRIMARY KEY (media_id, day)
+    )
+    """,
+    """
+    CREATE TABLE post_insight_attempts (
+        media_id TEXT NOT NULL PRIMARY KEY REFERENCES posts(media_id),
+        attempted_at INTEGER NOT NULL
     )
     """,
 )
@@ -89,7 +106,7 @@ def prepare_schema(db: sqlite3.Connection) -> None:
 def _missing_statements(db: sqlite3.Connection) -> tuple[str, ...]:
     tables = _tables(db)
     # The current version first, then the earlier ones, down to an empty database.
-    for done in (_ALL_STATEMENTS, _WITH_REPOSTS, _ACCOUNT_STATEMENTS, _LEGACY_STATEMENTS, ()):
+    for done in (_ALL_STATEMENTS, _WITH_FOLLOWERS, _WITH_REPOSTS, _ACCOUNT_STATEMENTS, _LEGACY_STATEMENTS, ()):
         if tables == _tables_after(done):
             return _ALL_STATEMENTS[len(done) :]
     raise AppError("The database has an unknown schema; select a new DB_PATH.")

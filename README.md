@@ -1,8 +1,9 @@
 # Instagram Publisher
 
 Command line tool that posts images and videos to Instagram, as stories, Reels, photos or carousels, and records follower totals,
-views, likes and replies in a local SQLite file. It can also share existing posts, download photos, videos and captions from your
-saved collections, and submit the recorded numbers to statistics-api, which feeds the statistics dashboard.
+views, likes, replies and available feed post insights in a local SQLite file. It can also share existing posts,
+download photos, videos and captions from your saved collections, and submit the recorded numbers to statistics-api,
+which feeds the statistics dashboard.
 The sibling tool for WhatsApp status is [WhatsApp Publisher](https://github.com/BenjaminKobjolke/whatsapp-publisher).
 
 > [!WARNING]
@@ -34,8 +35,8 @@ Python packages: `aiograpi`, `pydantic`, `python-dotenv`.
    | `SESSION_PATH` | File that keeps the login session. **It is a login secret like the password: never share or commit it.** Each account needs its own file. |
    | `LOG_LEVEL` | `DEBUG`, `INFO`, `WARNING` or `ERROR`. Optional, the default is `INFO`. |
 
-   Every command needs all variables except `LOG_LEVEL`. For the two optional ones of statistics-api, see
-   [below](#statistics-api-optional). Relative paths depend on the folder you start the tool from, so use absolute ones
+   See [Statistics API](#statistics-api-optional) for the optional submission settings.
+   Relative paths depend on the folder you start the tool from, so use absolute ones
    to start it from anywhere.
    The tool reads `.env` from the project folder itself, so `uv run instagram-publisher <command>` works as well as
    `start.bat`, for example in a scheduler. A variable that is already set in the environment wins over `.env`.
@@ -80,7 +81,7 @@ start.bat submit
 | `link-history --from OLD_NAME` | Shows which old posts would be linked to the account in `IG_USERNAME`. `--apply` links them. Does not contact Instagram. |
 | `publish <source> --as <type>` | Posts a single jpg, jpeg, png or mp4 file, or all of them in a folder one after another, in filename order. Can also share an existing post. `--as` is required, see [Types](#types). `--caption <text>` sets the text of Reels, photos and carousels. Stops if a file was already posted the same way earlier, or if this tool already shared the post the same way; `--again` does it anyway. `--dry-run` only checks the source and does not contact Instagram. |
 | `sync-collections <path> [--limit N]` | Downloads photos, videos and captions from one saved collection per run. It attempts up to five missing posts by default and prints each saved media file followed by the collection's totals. |
-| `sync` | Reads the follower total, even without posts. Updates views, likes and replies for stories from the last 24 hours and feed posts from the last 30 days. Submits once if configured. |
+| `sync` | Reads the follower total, even without posts. Updates views, likes and replies for stories from the last 24 hours and feed posts from the last 30 days. Tries to read available insights for up to two eligible feed posts. Submits once if configured. |
 | `listen` | Updates the same numbers every 15 minutes until you press Ctrl-C. Submits to statistics-api every hour if configured. |
 | `stats` | Runs the same refresh and optional submission as `sync`, then shows followers and posts for `IG_USERNAME`, oldest post first. |
 | `stats --offline` | Shows the saved report for the confirmed account without contacting Instagram or statistics-api. |
@@ -124,6 +125,10 @@ in your story.
 
 In `stats`, `- views` means that Instagram provides no views, as for photos in the feed, and `not synced yet` means that
 nothing was read so far. Emoji-only replies to stories are shown, other replies are only counted.
+
+On a professional Instagram account, both forms of `stats` can show the latest saved feed post insights with their
+original UTC observation time. Measured zeros are shown and unavailable figures are omitted.
+See the [request limits and supported measurements](docs/PUBLISHING.md#feed-post-insights).
 
 Details: [docs/PUBLISHING.md](docs/PUBLISHING.md).
 
@@ -173,6 +178,7 @@ Only Reels, photos and carousels have a caption. A UTF-8 text file with the same
 |---|---|
 | `IGP_STATISTICS_API_URL` | Base URL of statistics-api, for example `http://localhost/statistics-api` |
 | `IGP_STATISTICS_API_KEY` | Supplier key of type `instagram`. Never commit it. |
+| `IGP_SUBMIT_POST_INSIGHTS` | Optional. Defaults to `0`. Set to `1` for the intended supplier only after the [Statistics API rollout](docs/STATISTICS_API.md#enable-or-disable-insight-sharing). |
 
 Leave both empty to switch submitting off. Use one supplier per Instagram account and keep its key after a rename.
 
@@ -181,6 +187,8 @@ of replies. Everyone who may see the supplier in the dashboard can read the path
 Sent per repost: short code and link of the original post, and the time it was shared.
 
 The API must support `daily[].followers` before you enable submissions. Only the aggregate follower count is shared.
+Set `IGP_SUBMIT_POST_INSIGHTS=0` and restart `listen` to stop sharing new feed post insight readings while keeping local
+collection and display.
 While `listen` cannot read from Instagram, it reports that to statistics-api once per hour. `sync` and `stats` report a failure
 once. The dashboard shows it until the tool submits again without a failure.
 
