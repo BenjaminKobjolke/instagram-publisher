@@ -224,6 +224,11 @@ uv run mypy src tests
 
 The tests never contact Instagram or a real statistics-api.
 
+Ruff's C901 rule caps the cyclomatic complexity of production Python functions at 10.
+Files under `tests/` are exempt from C901 and still receive the other lint checks.
+Tickets Watcher runs `uv run ruff check .` as a code-quality gate across the checkout.
+The changed-files analyzer also includes C901 in its reports.
+
 ## License
 
 [MIT](LICENSE)

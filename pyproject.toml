@@ -38,7 +38,13 @@ line-length = 120
 extend-exclude = ["*.md", "contract"]
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I"]
+select = ["E", "F", "W", "I", "C901"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["C901"]
 
 [tool.mypy]
 python_version = "3.11"

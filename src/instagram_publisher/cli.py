@@ -213,26 +213,30 @@ def _run(args: argparse.Namespace, settings: Settings) -> int:
         )
         if args.command == Command.SUBMIT:
             return _submit(submitter)
-        with InstagramClient(settings) as client:
-            if args.command == Command.LOGIN:
-                return _login(client, store, args.code)
-            if args.command == Command.PUBLISH:
-                if args.kind == RepostKind.REPOST or is_link(args.source):
-                    return _repost(Reposter(client, store, settings), args)
-                return _publish(Publisher(client, store, settings), args)
-            if args.command == Command.SYNC:
-                return _sync(Collector(client, store, settings), submitter)
-            if args.command == Command.STATS:
-                try:
-                    status = _sync(Collector(client, store, settings), submitter, summary=False)
-                except (AppError, OSError) as error:
-                    AppLogger.warning("Statistics refresh failed, showing saved data", error=error)
-                    status = EXIT_FAILED
-                _stats(store, settings.username)
-                return status
-            if args.command == Command.LISTEN:
-                return _listen(Collector(client, store, settings, submitter))
-        raise AppError(f"Unsupported command: {args.command}")
+        return _run_online(args, settings, store, submitter)
+
+
+def _run_online(args: argparse.Namespace, settings: Settings, store: PostStore, submitter: Submitter | None) -> int:
+    with InstagramClient(settings) as client:
+        if args.command == Command.LOGIN:
+            return _login(client, store, args.code)
+        if args.command == Command.PUBLISH:
+            if args.kind == RepostKind.REPOST or is_link(args.source):
+                return _repost(Reposter(client, store, settings), args)
+            return _publish(Publisher(client, store, settings), args)
+        if args.command == Command.SYNC:
+            return _sync(Collector(client, store, settings), submitter)
+        if args.command == Command.STATS:
+            try:
+                status = _sync(Collector(client, store, settings), submitter, summary=False)
+            except (AppError, OSError) as error:
+                AppLogger.warning("Statistics refresh failed, showing saved data", error=error)
+                status = EXIT_FAILED
+            _stats(store, settings.username)
+            return status
+        if args.command == Command.LISTEN:
+            return _listen(Collector(client, store, settings, submitter))
+    raise AppError(f"Unsupported command: {args.command}")
 
 
 def main(argv: Sequence[str] | None = None) -> int:

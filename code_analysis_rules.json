@@ -26,7 +26,7 @@
   },
   "ruff_analyze": {
     "enabled": true,
-    "select": ["E", "F", "W"],
+    "select": ["E", "F", "W", "C901"],
     "ignore": [],
     "exclude_patterns": ["venv/**", ".venv/**", "__pycache__/**", ".git/**"]
   }
