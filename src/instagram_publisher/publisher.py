@@ -24,6 +24,7 @@ from publisher_library import (
     video_duration,
 )
 
+from instagram_publisher.ai_label import require_ai_label
 from instagram_publisher.app_logger import AppLogger
 from instagram_publisher.confirmed_login import log_in
 from instagram_publisher.constants import (
@@ -168,12 +169,14 @@ class Publisher:
         report: Callable[[Sequence[SelectedFile]], None] | None = None,
         *,
         again: bool = False,
+        ai_label: bool = False,
     ) -> Iterator[Post]:
         """Post each new file and yield it once recorded; stop at the first failure to keep the order.
 
         Which files are new is decided after the login, for the confirmed account; report gets the result.
         Videos are shrunk and get their thumbnail before the first post, so that a failed conversion posts nothing.
         A file whose earlier post has expired is an error without again, before anything is posted.
+        With ai_label, a post whose label Instagram does not confirm is an error after it was recorded and yielded.
         """
         account = log_in(self._client, self._store)
         marked = self._mark_posted(selection, account)
@@ -183,7 +186,7 @@ class Publisher:
         if not again:
             reject_repeats((file.path.name, file.expired_post_at) for file in files)
         with tempfile.TemporaryDirectory() as folder:
-            uploads = [_prepare_upload(file, Path(folder)) for file in files]
+            uploads = [replace(_prepare_upload(file, Path(folder)), ai_label=ai_label) for file in files]
             for file, upload in zip(files, uploads, strict=True):
                 try:
                     with report_progress(AppLogger.info, "Sending to Instagram", file=file.path.name):
@@ -198,3 +201,5 @@ class Publisher:
                 post = Post(media_id, account.username, file.kind, file_path, file.sha256, now, account.account_id)
                 self._store.add_post(post)
                 yield post
+                if upload.ai_label:
+                    require_ai_label(self._client, post)

@@ -19,8 +19,8 @@ from instagram_publisher.cli_parser import Command, parse_arguments
 from instagram_publisher.collection_client import CollectionClient
 from instagram_publisher.collection_sync import CollectionSync
 from instagram_publisher.collector import Collector
-from instagram_publisher.constants import ENV_STATISTICS_API_KEY, ENV_STATISTICS_API_URL
-from instagram_publisher.errors import AppError, ConfigError
+from instagram_publisher.constants import ENV_STATISTICS_API_KEY, ENV_STATISTICS_API_URL, EXIT_AI_LABEL_UNCONFIRMED
+from instagram_publisher.errors import AiLabelError, AppError, ConfigError
 from instagram_publisher.instagram_client import InstagramClient
 from instagram_publisher.models import PostKind, RepostKind, SelectedFile, UploadType
 from instagram_publisher.post_insights import PostInsights
@@ -108,7 +108,9 @@ def _link_history(history: AccountHistory, username: str, args: argparse.Namespa
     return EXIT_OK
 
 
-def _print_selection(selection: Iterable[SelectedFile], dry_run: bool = False, again: bool = False) -> None:
+def _print_selection(
+    selection: Iterable[SelectedFile], dry_run: bool = False, again: bool = False, ai_label: bool = False
+) -> None:
     for file in selection:
         if file.already_posted:
             print(f"skip  {file.path.name}")
@@ -116,15 +118,16 @@ def _print_selection(selection: Iterable[SelectedFile], dry_run: bool = False, a
             preview = format_preview(
                 file.path.name, file.expired_post_at, file.needs_shrinking, again=again, caption=file.caption
             )
-            print(preview)
+            print(f"{preview}  (AI label)" if ai_label else preview)
 
 
 def _publish(publisher: Publisher, args: argparse.Namespace) -> int:
     source = Path(args.source), UploadType(args.kind), args.caption or ""
     if args.dry_run:
-        _print_selection(publisher.select(*source), dry_run=True, again=args.again)
+        _print_selection(publisher.select(*source), dry_run=True, again=args.again, ai_label=args.ai_label)
         return EXIT_OK
-    for post in publisher.publish(publisher.read_files(*source), _print_selection, again=args.again):
+    files = publisher.read_files(*source)
+    for post in publisher.publish(files, _print_selection, again=args.again, ai_label=args.ai_label):
         print(f"posted  {Path(post.file_path).name}", flush=True)
     return EXIT_OK
 
@@ -253,7 +256,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _run(args, settings)
     except (AppError, OSError, sqlite3.Error) as error:
         AppLogger.error(str(error), kind=type(error).__name__)
-        return EXIT_FAILED
+        return EXIT_AI_LABEL_UNCONFIRMED if isinstance(error, AiLabelError) else EXIT_FAILED
     except KeyboardInterrupt:
         AppLogger.warning("Interrupted.")
         return EXIT_INTERRUPTED

@@ -53,6 +53,12 @@ def test_post_picks_the_upload(
     getattr(api, method).assert_awaited_once_with(*arguments)
 
 
+def test_ai_label_is_sent_with_the_reel(client: InstagramClient, api: MagicMock) -> None:
+    client.post(Upload(VIDEO, PostKind.POST, "words", THUMBNAIL, ai_label=True))
+    fields = {"gen_ai_detection_method": "SELF_DISCLOSURE_FLOW", "is_gen_ai_self_disclosure": "true"}
+    api.clip_upload.assert_awaited_once_with(VIDEO, "words", THUMBNAIL, extra_data=fields)
+
+
 @pytest.mark.parametrize("error", [PhotoNotUpload("refused"), RuntimeError("refused")], ids=["refused", "unreadable"])
 def test_failed_post_becomes_an_instagram_error(error: Exception, client: InstagramClient, api: MagicMock) -> None:
     api.photo_upload.side_effect = error

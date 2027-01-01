@@ -32,6 +32,9 @@ class FakeApi:
         self.post_insight_responses: dict[str, dict[str, object] | Exception] = {}
         self.uploads: list[tuple[str, str, str]] = []
         self.albums: list[list[str]] = []
+        self.labeled: list[str] = []
+        # What Instagram answers about the label of a labeled Reel.
+        self.label_answer: dict[str, object] = {"ai_label_info": {"gen_ai_detection_method": "SELF_DISCLOSURE_FLOW"}}
         self.shares: list[tuple[str, str]] = []
         self.downloads: list[str] = []
         self.collection_pages: list[tuple[str, str]] = []
@@ -69,7 +72,11 @@ class FakeApi:
     async def photo_upload(self, path: Path, caption: str) -> SimpleNamespace:
         return self._upload("photo", path, caption)
 
-    async def clip_upload(self, path: Path, caption: str, thumbnail: Path) -> SimpleNamespace:
+    async def clip_upload(
+        self, path: Path, caption: str, thumbnail: Path, extra_data: dict[str, str] | None = None
+    ) -> SimpleNamespace:
+        if extra_data:
+            self.labeled.append(path.name)
         return self._upload("clip", path, caption)
 
     async def album_upload(self, paths: list[Path], caption: str) -> SimpleNamespace:
@@ -109,12 +116,15 @@ class FakeApi:
     async def direct_pending_inbox(self, amount: int) -> list[DirectThread]:
         return []
 
-    async def private_request(self, endpoint: str, params: dict[str, str]) -> dict[str, object]:
+    async def private_request(self, endpoint: str, params: dict[str, str] | None = None) -> dict[str, object]:
+        if endpoint.endswith("/info/"):
+            self.reads.append(endpoint)
+            return {"items": [self.label_answer]}
         if endpoint.endswith("/list_reel_media_viewer/"):
             self.reads.append("story_viewers")
             return {"viewers": [{"user": {"pk": 8}, "has_liked": True}]}
         assert endpoint == "collections/list/"
-        assert params["max_id"] == ""
+        assert params is not None and params["max_id"] == ""
         return {
             "items": [
                 {

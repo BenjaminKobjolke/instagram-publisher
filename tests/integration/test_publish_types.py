@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 from publisher_library import format_local_time
@@ -95,3 +96,50 @@ def test_repost_that_cannot_be_saved_is_reported_as_shared(
     assert output.out == ""
     assert "DhHpkwuNMXD was reposted, but the tool could not remember it: broken" in output.err
     assert api.shares == [("repost", "123_55")]
+
+
+@pytest.fixture
+def reels(images: Path, duration: MagicMock, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setattr("instagram_publisher.publisher.make_thumbnail", lambda source, target: None)
+    make_files(images, "1.mp4", "2.mp4")
+    return images
+
+
+def test_ai_label_is_requested_and_checked_for_each_reel(
+    api: FakeApi, reels: Path, run: Callable[..., list[str]]
+) -> None:
+    command = ("publish", str(reels), "--as", "reel", "--caption", "x", "--ai-label")
+    assert run(*command, "--dry-run") == ["post  1.mp4  x  (AI label)", "post  2.mp4  x  (AI label)"]
+    assert (api.logins, api.uploads, api.reads) == (0, [], [])
+    assert run(*command) == ["posted  1.mp4", "posted  2.mp4"]
+    assert (api.labeled, api.reads) == (["1.mp4", "2.mp4"], ["media/1/info/", "media/2/info/"])
+
+
+def test_reel_without_the_option_has_no_label(api: FakeApi, reels: Path, run: Callable[..., list[str]]) -> None:
+    assert run("publish", str(reels / "1.mp4"), "--as", "reel") == ["posted  1.mp4"]
+    assert (api.uploads, api.labeled, api.reads) == ([("clip", "1.mp4", "")], [], [])
+
+
+@pytest.mark.parametrize(
+    ("answer", "message"),
+    [({}, "without the AI label"), ({"ai_label_info": "?"}, "could not be checked")],
+    ids=["missing", "unreadable"],
+)
+def test_reel_without_its_label_is_recorded_and_has_its_own_exit_code(
+    answer: dict[str, object],
+    message: str,
+    api: FakeApi,
+    reels: Path,
+    tmp_path: Path,
+    run: Callable[..., list[str]],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    api.label_answer = answer
+    assert main(["publish", str(reels), "--as", "reel", "--ai-label"]) == 3
+    output = capsys.readouterr()
+    assert output.out == "posted  1.mp4\n"
+    assert "1.mp4 is online as media 1" in output.err
+    assert message in output.err
+    assert query(tmp_path / "cli.sqlite3", "SELECT media_id FROM posts") == [("1",)]
+    assert run("publish", str(reels / "1.mp4"), "--as", "reel", "--ai-label", "--again") == ["skip  1.mp4"]
+    assert [name for _, name, _ in api.uploads] == ["1.mp4"]

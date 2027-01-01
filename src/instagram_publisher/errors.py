@@ -1,4 +1,4 @@
-"""Expected failures; the CLI turns them into exit code 1."""
+"""Expected failures; the CLI turns them into exit code 1, and AiLabelError into one of its own."""
 
 from aiograpi.exceptions import (
     BadPassword,
@@ -14,7 +14,7 @@ from pydantic import ValidationError
 
 from instagram_publisher.constants import CHALLENGE_MESSAGE, ENV_IG_PASSWORD, LOGIN_COMMAND, MAX_ERROR_CHARS
 
-__all__ = ["AppError", "ConfigError", "InstagramError", "PublishError", "SubmitError", "describe_error"]
+__all__ = ["AiLabelError", "AppError", "ConfigError", "InstagramError", "PublishError", "SubmitError", "describe_error"]
 
 # The first matching row wins; every other error is described by its type and text.
 ERROR_MESSAGES: tuple[tuple[tuple[type[Exception], ...], str], ...] = (
@@ -34,6 +34,10 @@ class ConfigError(AppError):
 
 class InstagramError(AppError):
     """Instagram is unreachable, refused a request or sent an unusable answer."""
+
+
+class AiLabelError(PublishError):
+    """A post is online and recorded, but Instagram did not confirm its AI label."""
 
 
 class SubmitError(AppError):

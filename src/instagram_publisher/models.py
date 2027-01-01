@@ -125,6 +125,7 @@ class Upload:
     caption: str
     thumbnail: Path | None
     items: tuple[Path, ...] = ()  # as in SelectedFile
+    ai_label: bool = False  # only for Reels
 
 
 @dataclass(frozen=True)

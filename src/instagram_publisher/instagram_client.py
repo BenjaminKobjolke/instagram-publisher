@@ -12,10 +12,7 @@ from types import TracebackType
 from typing import Any, TypeVar, assert_never
 
 from aiograpi import Client
-from aiograpi.exceptions import (
-    ClientError,
-    LoginRequired,
-)
+from aiograpi.exceptions import ClientError, LoginRequired
 from aiograpi.httpx_ext import HTTPError
 from aiograpi.mixins.challenge import ChallengeChoice
 from aiograpi.types import Account, DirectMessage, DirectThread, Media
@@ -24,6 +21,7 @@ from pydantic import ValidationError
 
 from instagram_publisher.app_logger import AppLogger
 from instagram_publisher.constants import (
+    AI_LABEL_FIELDS,
     CHALLENGE_MESSAGE,
     ENV_IG_PASSWORD,
     ENV_IG_USERNAME,
@@ -137,7 +135,8 @@ class InstagramClient:
             case PostKind.POST if upload.items:
                 operation = self.api.album_upload(list(upload.items), upload.caption)
             case PostKind.POST if is_video(upload.path):
-                operation = self.api.clip_upload(upload.path, upload.caption, upload.thumbnail)
+                label = {"extra_data": AI_LABEL_FIELDS} if upload.ai_label else {}
+                operation = self.api.clip_upload(upload.path, upload.caption, upload.thumbnail, **label)
             case PostKind.POST:
                 operation = self.api.photo_upload(upload.path, upload.caption)
             case unexpected:

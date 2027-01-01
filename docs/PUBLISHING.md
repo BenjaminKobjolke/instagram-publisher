@@ -76,7 +76,8 @@ A link with `reel`, `photo` or `carousel` is an error with exit code 2. This is 
    The same image can therefore be posted once as a story and once to the feed. A carousel is compared as a whole:
    the same images in the same order. Its images can still be posted one by one.
 5. Shrink the videos that are too large and make a thumbnail for every video. If one fails, nothing is posted.
-6. Post one file at a time and record it before sending the next.
+6. Post one file at a time and record it before sending the next. With `--ai-label`, also check the label of the Reel
+   that was just recorded, see [AI label](#ai-label).
 
 `--dry-run` leaves out step 3 and stops after step 4. It uses the account that last confirmed the name in `IG_USERNAME`.
 It marks files for step 5 with `(will be shrunk)` and shows the start of each caption. Files that would stop the run are
@@ -86,6 +87,38 @@ Publishing stops at the first error, because continuing would break the order. T
 timeout the file may already be online. Check in Instagram, then run the same command again to continue with the files
 that were not recorded. If the last file did go online, move it out of the folder first, otherwise it is posted twice.
 If a carousel did go online, do not run the command again: the whole folder is one post.
+
+### AI label
+
+`publish <video or folder> --as reel --ai-label` sends the two fields that the Instagram app sends when the author turns on
+the AI label: `gen_ai_detection_method` with the value `SELF_DISCLOSURE_FLOW`, and `is_gen_ai_self_disclosure`. They belong
+to the one Reel. The label of the whole account, `account_set_ai_info` in aiograpi, is not touched.
+
+The Reel is recorded and printed as `posted` first. Then its details are read once. If they do not name
+`SELF_DISCLOSURE_FLOW`, or cannot be read, the run stops with exit code 3 and one of these errors:
+
+```text
+clip.mp4 is online as media 123 without the AI label. Set it in the Instagram app and do not publish the file again
+clip.mp4 is online as media 123, but its AI label could not be checked: … Check it in the Instagram app and do not publish the file again
+```
+
+The remaining files of a folder are not posted. Run the same command again to continue with them: the recorded Reel is
+skipped, and its label is not checked again. All exit codes are in the [README](../README.md#ai-label).
+
+Code 3 can be a false alarm, so look at the Reel in the app first:
+
+- The label may show up only some time after the upload. The tool does not wait or ask again.
+- Instagram can also label a video by itself, for example because of its metadata. It then names another method, such as
+  `C2PA_METADATA`, which the check does not accept.
+
+Where the fields come from, in case Instagram changes them:
+
+- The request for a Reel in the decompiled Android app 454.0.0.54.77, in
+  [instagram-analysis](https://github.com/akitaonrails/instagram-analysis)
+- [instagram-ai-plugin](https://github.com/proyecto26/instagram-ai-plugin), which read them from Instagram's web client and
+  reports a Reel of 2026-11-13 that kept the label
+
+This tool has not posted a labeled Reel yet, see [Not yet confirmed](#not-yet-confirmed).
 
 ### Files that were posted before
 
@@ -411,7 +444,7 @@ to    new_name  (account number 1234567890)
 ## aiograpi calls
 
 Used with aiograpi 2.1.25. The shared session and regular Instagram operations are in `instagram_client.py`.
-The three collection operations are in `collection_client.py`.
+The three collection operations are in `collection_client.py`, the check of the AI label is in `ai_label.py`.
 
 | Purpose | Call |
 |---|---|
@@ -421,7 +454,8 @@ The three collection operations are in `collection_client.py`.
 | Post a photo story | `photo_upload_to_story` |
 | Post a video story | `video_upload_to_story` |
 | Post a photo to the feed | `photo_upload` |
-| Post a Reel | `clip_upload` |
+| Post a Reel | `clip_upload`, with the AI label in `extra_data` |
+| Check the AI label of a Reel | `private_request("media/<id>/info/")`, because `media_info_v1` drops the label |
 | Post a carousel | `album_upload` |
 | Find the post to share | `media_pk_from_code` (offline), `media_info_v1` |
 | Repost | `media_note_create` |
@@ -480,6 +514,7 @@ SQLite file at `DB_PATH`. The tool upgrades a database from its own earlier vers
 | `Already posted before: …` after `publish` | Remove the named files from the folder, or add `--again` to post them once more |
 | `videos need ffmpeg and ffprobe` | Install ffmpeg, open a new terminal and check that both start |
 | `Stopped at …` | See [Publishing](#publishing): check in Instagram before you run `publish` again |
+| `… is online as media … without the AI label`, `… but its AI label could not be checked` | The Reel **was** posted. Set or check the label in the Instagram app. Do not post it again. See [AI label](#ai-label). |
 | `Not a link to an Instagram post or Reel, and not a file` | Copy the link of a single post. Links to profiles, stories and other sites do not work. For a file, check the path. |
 | `The file name does not end with the ID of an Instagram post in brackets` | The file was renamed or not downloaded with yt-dlp. Use the link of the post instead. |
 | `Share links are not supported` | Open the link in a browser and copy the address it leads to |
@@ -508,11 +543,13 @@ These points are assumptions in the code. No run with a real account has confirm
 - That a story photo that is not 9:16 is center-cropped
 - Carousels, and 20 as the most images in one
 - Both ways to share a post, and which posts Instagram lets an account share
+- The AI label of `--ai-label`: the fields for sending it, and that it can be read back right after the upload
 - Downloading saved collections with `sync-collections` has only been checked offline.
 
 ## Not supported
 
 - Videos in carousels
+- The AI label for photos, carousels and stories
 - Notes
 - Naming collection downloads by the date the post was saved. Instagram does not provide that date.
 - Downloading automatic collections such as “All posts”
@@ -530,7 +567,7 @@ These points are assumptions in the code. No run with a real account has confirm
 ## Code
 
 All in `src/instagram_publisher/`: `cli.py` (command dispatch and output), `cli_parser.py` (arguments and help),
-`publisher.py` (posting), `reposter.py` (sharing existing posts),
+`publisher.py` (posting), `ai_label.py` (check of the AI label), `reposter.py` (sharing existing posts),
 `collector.py` (`sync` and `listen`), `submitter.py` (`submit`),
 `collection_client.py` (saved collections and media requests), `collection_sync.py` (saving collection files),
 `instagram_client.py` (aiograpi), `story_viewers.py` (views and likes of a story),

@@ -61,6 +61,7 @@ start.bat link-history --from OLD_NAME
 start.bat publish "D:\path\to\media" --as story --dry-run
 start.bat publish "D:\path\to\media" --as story
 start.bat publish "D:\path\to\media\surfing.mp4" --as reel --caption "At the beach"
+start.bat publish "D:\path\to\media\surfing.mp4" --as reel --ai-label
 start.bat publish "D:\path\to\media\beach.jpg" --as photo --caption "At the beach"
 start.bat publish "D:\path\to\holiday photos" --as carousel --caption "At the beach"
 start.bat publish "https://www.instagram.com/reel/DhHpkwuNMXD/" --as repost --dry-run
@@ -79,7 +80,7 @@ start.bat submit
 |---|---|
 | `login` | Logs in, saves the session and the account number, and prints `logged in as <name>`. `--code <code>` passes a two-factor code. If Instagram sends a code by SMS or email, the command asks for it. No other command ever prompts. |
 | `link-history --from OLD_NAME` | Shows which old posts would be linked to the account in `IG_USERNAME`. `--apply` links them. Does not contact Instagram. |
-| `publish <source> --as <type>` | Posts a single jpg, jpeg, png or mp4 file, or all of them in a folder one after another, in filename order. Can also share an existing post. `--as` is required, see [Types](#types). `--caption <text>` sets the text of Reels, photos and carousels. Stops if a file was already posted the same way earlier, or if this tool already shared the post the same way; `--again` does it anyway. `--dry-run` only checks the source and does not contact Instagram. |
+| `publish <source> --as <type>` | Posts a single jpg, jpeg, png or mp4 file, or all of them in a folder one after another, in filename order. Can also share an existing post. `--as` is required, see [Types](#types). `--caption <text>` sets the text of Reels, photos and carousels. `--ai-label` marks Reels as AI-generated, see [AI label](#ai-label). Stops if a file was already posted the same way earlier, or if this tool already shared the post the same way; `--again` does it anyway. `--dry-run` only checks the source and does not contact Instagram. |
 | `sync-collections <path> [--limit N]` | Downloads photos, videos and captions from one saved collection per run. It attempts up to five missing posts by default and prints each saved media file followed by the collection's totals. |
 | `sync` | Reads the follower total, even without posts. Updates views, likes and replies for stories from the last 24 hours and feed posts from the last 30 days. Tries to read available insights for up to two eligible feed posts. Submits once if configured. |
 | `listen` | Updates the same numbers every 15 minutes until you press Ctrl-C. Submits to statistics-api every hour if configured. |
@@ -166,6 +167,26 @@ Only Reels, photos and carousels have a caption. A UTF-8 text file with the same
 `--caption`: for `beach.jpg` that is `beach.instagram.txt`, or `beach.txt` if there is none. WhatsApp Publisher reads
 `beach.whatsapp.txt`, so each platform can have its own text. A carousel uses the text file of its first image.
 `--caption` with `--as story` or `--as repost` is an error.
+
+## AI label
+
+`--ai-label` turns on Instagram's AI label for each Reel of the command. It does not change the label setting of the
+account. With any other type it is an error, and nothing is posted. `--dry-run` shows `(AI label)` behind each file.
+
+After each upload the tool reads the Reel back, because Instagram can ignore the label without an error. Exit codes of
+`publish`:
+
+| Code | Meaning |
+|---|---|
+| 0 | Everything was posted or skipped. With `--ai-label`, Instagram confirmed the label of every Reel posted in this run. |
+| 1 | Failed. The file named after `Stopped at` may be online anyway. |
+| 2 | Wrong arguments, nothing was posted |
+| 3 | **The Reel is online**, but without the label, or the label could not be checked. The error names the file and the media ID. |
+
+After code 3, set the label in the Instagram app. Do not post the Reel again: it is recorded, and the same command skips
+it and continues with the remaining files. A skipped Reel is not checked again.
+
+No real upload of this tool has confirmed the label yet. Check the first one in the Instagram app.
 
 ## Statistics API (optional)
 

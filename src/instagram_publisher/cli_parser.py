@@ -5,7 +5,12 @@ from collections.abc import Sequence
 from enum import StrEnum
 from pathlib import Path
 
-from instagram_publisher.constants import COLLECTION_POSTS_PER_RUN, ENV_IG_USERNAME, POLL_SECONDS
+from instagram_publisher.constants import (
+    COLLECTION_POSTS_PER_RUN,
+    ENV_IG_USERNAME,
+    EXIT_AI_LABEL_UNCONFIRMED,
+    POLL_SECONDS,
+)
 from instagram_publisher.models import RepostKind, UploadType
 from instagram_publisher.reposter import is_link
 
@@ -77,6 +82,11 @@ def create_argument_parser() -> argparse.ArgumentParser:
         help="text for reel, photo or carousel; a file such as beach.instagram.txt or beach.txt "
         "next to beach.jpg replaces it",
     )
+    publish.add_argument(
+        "--ai-label",
+        action="store_true",
+        help=f"mark each reel as AI-generated; exit code {EXIT_AI_LABEL_UNCONFIRMED} if the label is not confirmed",
+    )
     publish.add_argument("--dry-run", action="store_true", help="check the source without contacting Instagram")
     publish.add_argument(
         "--again", action="store_true", help="post files whose earlier post expired, or share a post again"
@@ -113,4 +123,6 @@ def parse_arguments(argv: Sequence[str] | None) -> argparse.Namespace:
             parser.error(f"--as {args.kind} needs a file or folder, not a link")
         if args.caption is not None and args.kind in list(RepostKind):
             parser.error("--caption needs --as reel, photo or carousel")
+        if args.ai_label and args.kind != UploadType.REEL:
+            parser.error("--ai-label needs --as reel")
     return args

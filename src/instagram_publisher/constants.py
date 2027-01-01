@@ -22,6 +22,12 @@ MAX_VIDEO_SHORT_SIDE_PX = 1080
 # Instagram's caption limit.
 MAX_CAPTION_CHARS = 2200
 
+# What the Android app sends with a Reel when its author turns on the AI label.
+AI_LABEL_METHOD = "SELF_DISCLOSURE_FLOW"
+AI_LABEL_FIELDS = {"gen_ai_detection_method": AI_LABEL_METHOD, "is_gen_ai_self_disclosure": "true"}
+# The Reel is online, unlike after every other error; argparse uses 2.
+EXIT_AI_LABEL_UNCONFIRMED = 3
+
 INSTAGRAM_HOSTS = frozenset({"instagram.com", "www.instagram.com", "m.instagram.com"})
 POST_LINK = "https://www.instagram.com/p/{code}/"
 # Links to private posts have a longer code; aiograpi also reads only this part.
