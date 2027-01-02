@@ -60,21 +60,27 @@ The API accepts 60 submissions per hour per network address, shared with all oth
 
 - A run covers the last 30 UTC days, today included, and only the account in `IG_USERNAME`. Posts from before a rename are
   included. Neither the name nor the number of the account is sent.
-- `posts` holds the posts published in these days, with their latest totals. A post that was never synced is left out.
-- `posts` also holds the reposts of these days, without a sync. They only show what was shared and when: `file_name` is
-  the short code, `file_path` the link of the original, `views` is null, and `likes` and `replies` are 0, which means not
-  measured. They do not count in `daily`. After `publish --as repost --again` only the latest time is sent.
+- `posts` holds the posts of these days, with their latest totals. A post that was never synced is left out.
+- Posts made in the Instagram app are included, see [PUBLISHING.md](PUBLISHING.md#posts-made-in-the-app). `file_name` is the
+  start of the caption with the short code, such as `Sunset at the beach [DhHpkwuNMXD]`, and `file_path` is the link.
+- `posts` also holds the reposts of these days that were made with `publish --as repost`, without a sync. They only show what
+  was shared and when: `file_name` is the short code, `file_path` the link of the original, `views` is null, and `likes` and
+  `replies` are 0, which means not measured. They do not count in `daily`. After `publish --as repost --again` only the
+  latest time is sent.
+- **Reposts made in the app are not sent**, see [PUBLISHING.md](PUBLISHING.md#reposts-made-in-the-app).
 - The `media_id` of a repost is `repost:<short code>`, because the tool does not store Instagram's number of it. Do not
   change this format: the API would store every repost a second time.
-- Posts shared with `publish <link> --as story` are not sent.
+- Posts shared with `publish <link> --as story` are sent as stories once `sync` has found them.
 - `kind` is `post` for Reels, photos and carousels. For a carousel, `file_name` and `file_path` are those of the folder.
 - `views` is null for photos in the feed, because Instagram provides none. In `daily` they count as 0 views.
 - `followers` is the latest successful total on that UTC day. It can decrease or be zero. A missing or null
   value means no measurement and preserves any count already stored by the API. Only the aggregate is sent.
-- `daily` starts with the first post or the first reading in the window, whichever comes first.
+- `daily` starts with the first published file or the first reading in the window, whichever comes first. The age of a post
+  from the app does not count, because nobody read the numbers before it was found.
   Even with no posts, a follower measurement starts a series. Missing readings stay null through today.
 - Views, likes and replies are gains over all posts, counted on the UTC day the tool first saw them.
   Days without gains are sent as zeros so a withdrawn like can lower a day that was already sent.
+- The first reading of a post from the app is a gain only on the UTC day of the post. Later it is only the starting point.
 - A gain is what exceeds the highest value of any earlier day, for each post and for views, likes and replies
   separately. Totals of 100, 0, 100 and 105 give gains of 100, 0, 0 and 5. A like that is withdrawn and given again on a
   later day does not count again. For the limits of this rule, see
@@ -83,7 +89,8 @@ The API accepts 60 submissions per hour per network address, shared with all oth
 - Each run calculates its 30 days again from the local database. Days before that are not sent again and keep the figures
   they had.
 - **`file_path` is the complete local path. Everyone who may see the supplier in the dashboard can read it.**
-- Reply texts, captions, viewers, senders and the Instagram login are never sent.
+- **Of a post from the app, the first 40 characters of the caption are sent.** Other captions, reply texts, viewers, senders
+  and the Instagram login are never sent.
 
 For example, this account has no posts and missed one day of readings.
 
@@ -104,7 +111,7 @@ Success returns HTTP 201 with `{"stored":true}`. The dashboard reads the same da
 
 ### Feed post insight readings
 
-When sharing is enabled, an eligible feed post can include its latest saved `insights` object. The same account and
+When sharing is enabled, an eligible feed post, also one from the app, can include its latest saved `insights` object. The same account and
 post date window still apply. The object contains `observed_at`, the original UTC response time with a trailing `Z`,
 and at least one of `reach`, `saves`, `shares`, `profile_visits`, `follows`, `reposts` and `average_watch_time_ms`.
 Each figure is a non-negative integer. An earlier insight reading can be sent in a later run with a newer `fetched_at`.

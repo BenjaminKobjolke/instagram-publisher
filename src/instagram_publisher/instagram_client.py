@@ -26,24 +26,24 @@ from instagram_publisher.constants import (
     ENV_IG_PASSWORD,
     ENV_IG_USERNAME,
     ENV_SESSION_PATH,
-    FEED_PAGE_SIZE,
     INBOX_THREADS,
-    MEDIA_TYPE_VIDEO,
     POST_INSIGHTS_UNAVAILABLE,
     REEL_SHARE_ITEM,
     REQUEST_DELAY_RANGE,
 )
-from instagram_publisher.errors import InstagramError, describe_error
+from instagram_publisher.errors import MALFORMED_ANSWER, InstagramError, describe_error
 from instagram_publisher.models import (
     AccountIdentity,
+    NewestPosts,
+    Post,
     PostKind,
     Reply,
     RepostKind,
     StoryCounts,
-    Totals,
     Upload,
     normalize_username,
 )
+from instagram_publisher.own_media import read_newest_posts, read_stories
 from instagram_publisher.post_insights import (
     PostInsights,
     is_media_pk,
@@ -56,9 +56,6 @@ from instagram_publisher.story_viewers import read_story_counts
 
 Answer = TypeVar("Answer")
 AskCode = Callable[[str], str]
-
-# What aiograpi raises when an answer does not have the shape it expects.
-MALFORMED_ANSWER = (LookupError, TypeError, AttributeError)
 
 
 def _challenge_code_handler(ask_code: AskCode | None) -> Callable[..., Awaitable[str]]:
@@ -193,21 +190,13 @@ class InstagramClient:
     def story_counts(self, media_id: str) -> StoryCounts:
         return self.run(read_story_counts(self.api, media_id))
 
-    def post_totals(self) -> dict[str, Totals]:
-        """Read the counters of the newest own posts, by media id."""
-        # shortcut: only the newest FEED_PAGE_SIZE own posts are refreshed; Instagram has no request for the
-        # counters of given ids. Read posts one by one with media_info if tool posts fall off the first page.
-        medias: list[Media]
-        medias, _ = self.run(self.api.user_medias_paginated_v1(self.api.user_id, FEED_PAGE_SIZE))
-        return {
-            str(media.pk): Totals(
-                # A missing play count can arrive as 0.
-                views=(media.play_count or media.view_count or 0) if media.media_type == MEDIA_TYPE_VIDEO else None,
-                likes=media.like_count,
-                replies=media.comment_count or 0,
-            )
-            for media in medias
-        }
+    def stories(self) -> list[Post]:
+        """List the live stories of the account, wherever they were posted."""
+        return self.run(read_stories(self.api, self.verified_account))
+
+    def newest_posts(self) -> NewestPosts:
+        """Read the newest posts in the feed of the account, wherever they were posted."""
+        return self.run(read_newest_posts(self.api, self.verified_account))
 
     def post_insights(self, media_id: str) -> PostInsights | None:
         """Read optional aggregate insights for one confirmed account's feed post."""

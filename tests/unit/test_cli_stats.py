@@ -12,7 +12,7 @@ from instagram_publisher.constants import ENV_STATISTICS_API_KEY, ENV_STATISTICS
 from instagram_publisher.models import PostKind, Reply, Totals
 from instagram_publisher.post_insights import PostInsights
 from instagram_publisher.store import PostStore
-from tests.helpers import NOW, make_post, open_store
+from tests.helpers import NOW, make_post, newest, open_store
 
 
 @pytest.fixture(autouse=True)
@@ -73,7 +73,7 @@ def test_stats_shows_the_original_post_insights_observation(
         store.insights.save("11", observation)
         store.save_totals("11", "2027-01-15", Totals(3484, 7, 2))
         store.save_totals("12", "2027-01-15", Totals(None, 3, 0))
-    cli_client.post_totals.return_value = {"11": Totals(3572, 8, 3), "12": Totals(None, 3, 0)}
+    cli_client.newest_posts.return_value = newest({"11": Totals(3572, 8, 3), "12": Totals(None, 3, 0)})
     monkeypatch.setenv(ENV_STATISTICS_API_URL, "https://statistics.example.invalid")
     monkeypatch.setenv(ENV_STATISTICS_API_KEY, "test-key")
 
@@ -84,7 +84,7 @@ def test_stats_shows_the_original_post_insights_observation(
         submitter.assert_not_called()
         reel_totals = "3484 views  7 likes  2 replies"
     else:
-        cli_client.post_totals.assert_called_once_with()
+        cli_client.newest_posts.assert_called_once_with()
         submitter.return_value.submit.assert_called_once_with()
         reel_totals = "3572 views  8 likes  3 replies"
 

@@ -69,7 +69,11 @@ def test_stats_refreshes_once_even_without_posts(
         ]
         assert run("submit") == ["0 posts and 1 days submitted"]
         assert requests[1].body == request.body
-    assert (api.logins, api.loaded_sessions, api.reads) == (1, 0, ["user_info_v1"])
+    assert (api.logins, api.loaded_sessions, api.reads) == (
+        1,
+        0,
+        ["user_info_v1", "user_stories_v1", "user_medias_paginated_v1"],
+    )
 
 
 @pytest.mark.usefixtures("clock")

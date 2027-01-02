@@ -1,4 +1,3 @@
-import sqlite3
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -8,11 +7,7 @@ import pytest
 
 from instagram_publisher.app_logger import AppLogger
 from instagram_publisher.collector import Collector
-from instagram_publisher.constants import (
-    POST_TRACK_SECONDS,
-    STORY_LIFETIME_SECONDS,
-    SUBMIT_SECONDS,
-)
+from instagram_publisher.constants import POST_TRACK_SECONDS, STORY_LIFETIME_SECONDS, SUBMIT_SECONDS
 from instagram_publisher.errors import AppError, InstagramError
 from instagram_publisher.models import (
     FollowerCount,
@@ -28,7 +23,18 @@ from instagram_publisher.models import (
 from instagram_publisher.post_insights import PostInsights
 from instagram_publisher.settings import Settings
 from instagram_publisher.store import PostStore
-from tests.helpers import NOW, OTHER_ACCOUNT, TEST_ACCOUNT, UNLINK_POSTS, add_media, make_post, run_sql, saved_totals
+from tests.helpers import (
+    NOW,
+    OTHER_ACCOUNT,
+    TEST_ACCOUNT,
+    UNLINK_POSTS,
+    add_media,
+    make_post,
+    newest,
+    query,
+    run_sql,
+    saved_totals,
+)
 
 DAY_SECONDS = 24 * 60 * 60
 
@@ -52,7 +58,7 @@ def test_follower_observations_roll_over_at_utc_midnight(
 def test_sync_saves_the_totals_of_stories_and_posts(collector: Collector, client: MagicMock, store: PostStore) -> None:
     add_media(store, "1")
     add_media(store, "2", PostKind.POST)
-    client.post_totals.return_value = {"2": Totals(None, 5, 4), "not ours": Totals(9, 9, 9)}
+    client.newest_posts.return_value = newest({"2": Totals(None, 5, 4), "not ours": Totals(9, 9, 9)})
     assert collector.sync() == SyncResult(synced=2, failed=0, followers=1284)
     assert saved_totals(store) == {"1": Totals(3, 1, 0), "2": Totals(None, 5, 4)}
     assert client.mock_calls[0] == ("login", (), {})
@@ -64,11 +70,9 @@ def test_sync_keeps_one_row_per_utc_day_with_the_latest_read(
     add_media(store, "2", PostKind.POST)
     for now, likes in ((NOW, 1), (NOW + 60, 2), (NOW + DAY_SECONDS, 3)):
         clock.return_value = now
-        client.post_totals.return_value = {"2": Totals(None, likes, 0)}
+        client.newest_posts.return_value = newest({"2": Totals(None, likes, 0)})
         collector.sync()
-    connection = sqlite3.connect(tmp_path / "store.sqlite3")
-    rows = connection.execute("SELECT media_id, day, likes FROM totals ORDER BY day").fetchall()
-    connection.close()
+    rows = query(tmp_path / "store.sqlite3", "SELECT media_id, day, likes FROM totals ORDER BY day")
     assert rows == [("2", "2027-01-15", 2), ("2", "2027-01-16", 3)]
 
 
@@ -79,7 +83,6 @@ def test_sync_skips_media_that_are_no_longer_tracked(collector: Collector, clien
     assert saved_totals(store) == {"1": None, "2": None}
     client.story_replies.assert_not_called()
     client.story_counts.assert_not_called()
-    client.post_totals.assert_not_called()
 
 
 def test_sync_of_posts_does_not_read_the_inbox(collector: Collector, client: MagicMock, store: PostStore) -> None:
@@ -87,15 +90,14 @@ def test_sync_of_posts_does_not_read_the_inbox(collector: Collector, client: Mag
     add_media(store, "4", PostKind.POST)
     collector.sync()
     client.story_replies.assert_not_called()
-    client.post_totals.assert_called_once_with()
+    client.newest_posts.assert_called_once_with()
 
 
-def test_sync_of_stories_does_not_read_the_feed(collector: Collector, client: MagicMock, store: PostStore) -> None:
+def test_sync_of_stories_reads_the_inbox_once(collector: Collector, client: MagicMock, store: PostStore) -> None:
     add_media(store, "1")
     add_media(store, "3")
     collector.sync()
     client.story_replies.assert_called_once_with()
-    client.post_totals.assert_not_called()
 
 
 def test_sync_continues_after_a_failed_story(collector: Collector, client: MagicMock, store: PostStore) -> None:
@@ -103,7 +105,7 @@ def test_sync_continues_after_a_failed_story(collector: Collector, client: Magic
     add_media(store, "3")
     add_media(store, "2", PostKind.POST)
     client.story_counts.side_effect = [InstagramError("gone"), StoryCounts(views=2, likes=0)]
-    client.post_totals.return_value = {"2": Totals(7, 5, 4)}
+    client.newest_posts.return_value = newest({"2": Totals(7, 5, 4)})
     assert collector.sync() == SyncResult(synced=2, failed=1, followers=1284)
     assert saved_totals(store) == {"1": None, "3": Totals(2, 0, 0), "2": Totals(7, 5, 4)}
 
@@ -136,7 +138,7 @@ def test_sync_continues_after_a_failed_inbox(
 def test_sync_counts_missing_posts_as_failed(collector: Collector, client: MagicMock, store: PostStore) -> None:
     add_media(store, "2", PostKind.POST)
     add_media(store, "4", PostKind.POST)
-    client.post_totals.return_value = {"4": Totals(7, 5, 4)}
+    client.newest_posts.return_value = newest({"4": Totals(7, 5, 4)})
     assert collector.sync() == SyncResult(synced=1, failed=1, followers=1284)
     assert saved_totals(store) == {"2": None, "4": Totals(7, 5, 4)}
 
@@ -147,7 +149,7 @@ def test_sync_counts_all_posts_as_failed_without_the_feed(
     add_media(store, "1")
     add_media(store, "2", PostKind.POST)
     add_media(store, "4", PostKind.POST)
-    client.post_totals.side_effect = InstagramError("no answer")
+    client.newest_posts.side_effect = InstagramError("no answer")
     assert collector.sync() == SyncResult(synced=1, failed=2, followers=1284)
     assert saved_totals(store) == {"1": Totals(3, 1, 0), "2": None, "4": None}
 
@@ -168,7 +170,7 @@ def test_sync_after_a_rename_updates_the_earlier_media_of_the_account(
     store.add_post(make_post("3", OTHER_ACCOUNT))
     renamed = replace(TEST_ACCOUNT, username="new_name")
     client.verified_account = renamed
-    client.post_totals.return_value = {"2": Totals(None, 5, 4)}
+    client.newest_posts.return_value = newest({"2": Totals(None, 5, 4)})
     assert collector.sync() == SyncResult(synced=2, failed=0, followers=1284)
     assert saved_totals(store) == {"1": Totals(3, 1, 0), "2": Totals(None, 5, 4), "3": None}
     assert store.history.find("new_name") == renamed
@@ -191,10 +193,10 @@ def test_post_insights_rotate_through_the_live_feed_across_restart(
         add_media(store, media_id, PostKind.POST, age)
     reading = PostInsights(observed_at=datetime.fromtimestamp(NOW + 0.125, UTC), saves=0)
     totals = Totals(7, 5, 4)
-    client.post_totals.return_value = dict.fromkeys(("11", "12", "13", "14", "15"), totals)
+    client.newest_posts.return_value = newest(dict.fromkeys(("11", "12", "13", "14", "15"), totals))
 
     def read(_media_id: str) -> PostInsights:
-        assert saved_totals(store) == dict.fromkeys(client.post_totals.return_value, totals)
+        assert saved_totals(store) == dict.fromkeys(client.newest_posts.return_value.totals, totals)
         return reading
 
     client.post_insights.side_effect = read
@@ -218,7 +220,7 @@ def test_post_insights_rotate_through_the_live_feed_across_restart(
         restarted.sync()
         assert client.post_insights.call_args_list[-2:] == [call("11"), call("12")]
         assert client.post_insights.call_count == 7
-    assert client.post_totals.call_count == 6
+    assert client.newest_posts.call_count == 6
 
 
 def test_post_insights_require_a_matched_live_post_of_the_confirmed_account(
@@ -232,7 +234,9 @@ def test_post_insights_require_a_matched_live_post_of_the_confirmed_account(
     store.add_post(make_post("15", OTHER_ACCOUNT, PostKind.POST))
     store.save_repost(Repost(TEST_ACCOUNT.account_id, RepostKind.REPOST, "16", NOW))
     client.verified_account = replace(TEST_ACCOUNT, username="new_name")
-    client.post_totals.return_value = dict.fromkeys(("11", "12", "14", "15", "16", "invalid_pk"), Totals(7, 5, 4))
+    client.newest_posts.return_value = newest(
+        dict.fromkeys(("11", "12", "14", "15", "16", "invalid_pk"), Totals(7, 5, 4))
+    )
 
     assert collector.sync() == SyncResult(synced=3, failed=1, followers=1284)
     client.post_insights.assert_called_once_with("11")
@@ -251,7 +255,7 @@ def test_post_insights_claim_is_committed_before_the_network_read(
     collector: Collector, client: MagicMock, store: PostStore, settings: Settings, tmp_path: Path
 ) -> None:
     add_media(store, "11", PostKind.POST)
-    client.post_totals.return_value = {"11": Totals(7, 5, 4)}
+    client.newest_posts.return_value = newest({"11": Totals(7, 5, 4)})
 
     def concurrent_sync(media_id: str) -> None:
         client.post_insights.side_effect = AssertionError("Another refresh requested the already claimed post")
@@ -273,9 +277,9 @@ def test_failed_post_insights_stop_the_round_and_keep_the_previous_observation(
     add_media(store, "13", PostKind.POST, age=2)
     reading = PostInsights(observed_at=datetime.fromtimestamp(NOW - SUBMIT_SECONDS, UTC), saves=4)
     store.insights.save("11", reading)
-    client.post_totals.return_value = {"11": Totals(7, 5, 4), "12": Totals(11, 6, 2), "13": Totals(3, 2, 1)}
-    newest = PostInsights(observed_at=datetime.fromtimestamp(NOW, UTC), reach=3)
-    client.post_insights.side_effect = [InstagramError("private error text"), None, newest]
+    client.newest_posts.return_value = newest({"11": Totals(7, 5, 4), "12": Totals(11, 6, 2), "13": Totals(3, 2, 1)})
+    latest = PostInsights(observed_at=datetime.fromtimestamp(NOW, UTC), reach=3)
+    client.post_insights.side_effect = [InstagramError("private error text"), None, latest]
 
     expected = SyncResult(synced=3, failed=0, followers=1284)
     assert collector.sync() == expected
@@ -285,8 +289,8 @@ def test_failed_post_insights_stop_the_round_and_keep_the_previous_observation(
 
     assert collector.sync() == expected
     assert client.post_insights.call_args_list == [call("11"), call("12"), call("13")]
-    assert {entry.post.media_id: entry.insights for entry in store.stats()} == {"11": reading, "12": None, "13": newest}
-    assert saved_totals(store) == client.post_totals.return_value
+    assert {entry.post.media_id: entry.insights for entry in store.stats()} == {"11": reading, "12": None, "13": latest}
+    assert saved_totals(store) == client.newest_posts.return_value.totals
     log = capsys.readouterr().err
     assert "Post insights unavailable" in log
     assert "private error text" not in log

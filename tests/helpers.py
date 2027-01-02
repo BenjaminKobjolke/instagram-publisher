@@ -5,9 +5,17 @@ from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 
-from aiograpi.types import Account, DirectMessage, DirectThread, Media, UserShort
+from aiograpi.types import Account, DirectMessage, DirectThread, Media, Story, UserShort
 
-from instagram_publisher.models import AccountIdentity, Post, PostKind, SavedCollection, SavedPost, Totals
+from instagram_publisher.models import (
+    AccountIdentity,
+    NewestPosts,
+    Post,
+    PostKind,
+    SavedCollection,
+    SavedPost,
+    Totals,
+)
 from instagram_publisher.store import PostStore
 
 NOW = 1_800_000_000
@@ -109,6 +117,22 @@ def make_post(
     return Post(media_id, account.username, kind, file_path, sha256, posted_at, account.account_id)
 
 
+def make_app_post(
+    media_id: str = "APP",
+    account: AccountIdentity = TEST_ACCOUNT,
+    kind: PostKind = PostKind.POST,
+    posted_at: int = NOW,
+    title: str = "Sunset at the beach [DhHpkwuNMXD]",
+) -> Post:
+    """A row of a post that was made in the Instagram app."""
+    link = "https://www.instagram.com/p/DhHpkwuNMXD/"
+    return Post(media_id, account.username, kind, link, "", posted_at, account.account_id, title)
+
+
+def newest(totals: dict[str, Totals], *own: Post) -> NewestPosts:
+    return NewestPosts(totals, list(own))
+
+
 def add_media(store: PostStore, media_id: str, kind: PostKind = PostKind.STORY, age: int = 0) -> None:
     store.add_post(make_post(media_id, kind=kind, file_path=f"{media_id}.jpg", posted_at=NOW - age))
 
@@ -138,6 +162,26 @@ def make_media(**fields: object) -> Media:
     """A post of somebody else, as a lookup finds it."""
     author = UserShort(pk="55", username="jamesclear")
     return Media.model_construct(**({"pk": "123", "id": "123_55", "user": author} | fields))
+
+
+def own_media(pk: str, media_type: int, caption: str = "", taken_at: int = NOW, **fields: object) -> Media:
+    """A feed post that the test account made in the Instagram app."""
+    user = UserShort(pk=str(TEST_USER_ID), username="test_user")
+    values = {
+        "code": "DhHpkwuNMXD",
+        "user": user,
+        "taken_at": datetime.fromtimestamp(taken_at, UTC),
+        "caption_text": caption,
+        "like_count": 5,
+        "comment_count": 4,
+    } | fields
+    return Media.model_construct(pk=pk, media_type=media_type, **values)
+
+
+def own_story(pk: str, media_type: int, taken_at: int = NOW, **fields: object) -> Story:
+    user = UserShort(pk=str(TEST_USER_ID), username="test_user")
+    values = {"code": "DhStory1234", "user": user, "taken_at": datetime.fromtimestamp(taken_at, UTC)} | fields
+    return Story.model_construct(pk=pk, media_type=media_type, **values)
 
 
 def make_thread(*messages: dict[str, object]) -> DirectThread:

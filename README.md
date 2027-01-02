@@ -82,7 +82,7 @@ start.bat submit
 | `link-history --from OLD_NAME` | Shows which old posts would be linked to the account in `IG_USERNAME`. `--apply` links them. Does not contact Instagram. |
 | `publish <source> --as <type>` | Posts a single jpg, jpeg, png or mp4 file, or all of them in a folder one after another, in filename order. Can also share an existing post. `--as` is required, see [Types](#types). `--caption <text>` sets the text of Reels, photos and carousels. `--ai-label` marks Reels as AI-generated, see [AI label](#ai-label). Stops if a file was already posted the same way earlier, or if this tool already shared the post the same way; `--again` does it anyway. `--dry-run` only checks the source and does not contact Instagram. |
 | `sync-collections <path> [--limit N]` | Downloads photos, videos and captions from one saved collection per run. It attempts up to five missing posts by default and prints each saved media file followed by the collection's totals. |
-| `sync` | Reads the follower total, even without posts. Updates views, likes and replies for stories from the last 24 hours and feed posts from the last 30 days. Tries to read available insights for up to two eligible feed posts. Submits once if configured. |
+| `sync` | Reads the follower total, even without posts. Updates views, likes and replies for stories from the last 24 hours and feed posts from the last 30 days, also for those made in the Instagram app. Tries to read available insights for up to two eligible feed posts. Submits once if configured. |
 | `listen` | Updates the same numbers every 15 minutes until you press Ctrl-C. Submits to statistics-api every hour if configured. |
 | `stats` | Runs the same refresh and optional submission as `sync`, then shows followers and posts for `IG_USERNAME`, oldest post first. |
 | `stats --offline` | Shows the saved report for the confirmed account without contacting Instagram or statistics-api. |
@@ -120,9 +120,14 @@ use `--dry-run` to check first. Stories and feed posts are compared separately.
 **Delete everything from the `?` on before you pass a link to `publish`.** Windows cuts the command at an `&` in the link,
 even in quotes, and runs the rest as another command. The post would be shared, but the command would look failed.
 
-If sharing fails, check in Instagram whether the post was shared before you run `publish` again. Shared posts do not appear
-in `stats`. The dashboard shows what was reposted and when, but no views, likes or replies, and no post that was shared
-in your story.
+If sharing fails, check in Instagram whether the post was shared before you run `publish` again. Reposts do not appear
+in `stats`. The dashboard shows what was reposted and when, but no views, likes or replies. A post that was shared in your
+story appears as a story once `sync` or `listen` finds it.
+
+**Posts made in the Instagram app** are found by `sync`, `listen` and online `stats`: stories while they are live, Reels,
+photos and carousels while they are among the 30 newest posts and at most 30 days old. They are listed with the start of
+their caption and their short code, such as `Sunset at the beach [DhHpkwuNMXD]`, or as `App story (photo) [DhHpkwuNMXD]`
+without a caption. See [Posts made in the app](docs/PUBLISHING.md#posts-made-in-the-app).
 
 In `stats`, `- views` means that Instagram provides no views, as for photos in the feed, and `not synced yet` means that
 nothing was read so far. Emoji-only replies to stories are shown, other replies are only counted.
@@ -205,6 +210,7 @@ Leave both empty to switch submitting off. Use one supplier per Instagram accoun
 
 Sent per post: media ID, story or post, file name, **complete local file path**, posting time, views, likes and number
 of replies. Everyone who may see the supplier in the dashboard can read the path. Reply texts and viewers are never sent.
+For posts made in the Instagram app, the start of the caption and the link are sent instead of the file name and path.
 Sent per repost: short code and link of the original post, and the time it was shared.
 
 The API must support `daily[].followers` before you enable submissions. Only the aggregate follower count is shared.
@@ -223,7 +229,10 @@ Details: [docs/STATISTICS_API.md](docs/STATISTICS_API.md).
 - A carousel can have 2 to 20 images and no videos.
 - A caption can have at most 2200 characters.
 - If one file cannot be posted, `publish` names it and posts nothing.
-- A file that was exported or compressed again counts as new, and posts made in the app are not known to the tool.
+- A file that was exported or compressed again counts as new. `publish` also does not recognize a file that was posted in
+  the app.
+- Tracking reposts made in the app does not work. They are missing in `stats` and in the dashboard, see
+  [Reposts made in the app](docs/PUBLISHING.md#reposts-made-in-the-app).
 - Feed posts are updated only while they are among the 30 newest posts of the account.
 - Story replies are searched only in the 20 newest chats and the 20 newest message requests.
 

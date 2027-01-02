@@ -67,8 +67,7 @@ def _stats(store: PostStore, username: str) -> None:
     for entry in store.stats(account.account_id):
         posted_at = format_local_time(entry.post.posted_at)
         kind = entry.post.kind.value
-        name = Path(entry.post.file_path).name
-        line = f"{posted_at}  {kind:<5}  {name}"
+        line = f"{posted_at}  {kind:<5}  {entry.post.file_name}"
         if entry.totals is not None:
             views = "-" if entry.totals.views is None else str(entry.totals.views)
             line += f"  {views} views  {entry.totals.likes} likes  {entry.totals.replies} replies"
@@ -128,7 +127,7 @@ def _publish(publisher: Publisher, args: argparse.Namespace) -> int:
         return EXIT_OK
     files = publisher.read_files(*source)
     for post in publisher.publish(files, _print_selection, again=args.again, ai_label=args.ai_label):
-        print(f"posted  {Path(post.file_path).name}", flush=True)
+        print(f"posted  {post.file_name}", flush=True)
     return EXIT_OK
 
 

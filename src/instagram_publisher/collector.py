@@ -16,11 +16,20 @@ from instagram_publisher.constants import (
 )
 from instagram_publisher.errors import AppError, InstagramError, SubmitError
 from instagram_publisher.instagram_client import InstagramClient
-from instagram_publisher.models import Post, PostKind, SyncResult, Totals
+from instagram_publisher.models import NewestPosts, Post, PostKind, SyncResult, Totals
 from instagram_publisher.post_insights import is_media_pk
 from instagram_publisher.settings import Settings
 from instagram_publisher.store import PostStore
 from instagram_publisher.submitter import Submitter
+
+
+def _is_gone(post: Post, listed: set[str] | None) -> bool:
+    """Whether a post from the app was deleted or is too old for the list; listed is None when it is unknown."""
+    if not post.from_app or listed is None or post.media_id in listed:
+        return False
+    # No failure, because it would be reported in every round until the post is no longer tracked.
+    AppLogger.info("Post from the app is no longer listed", file=post.file_path)
+    return True
 
 
 class Collector:
@@ -33,7 +42,10 @@ class Collector:
         self._submitter = submitter
 
     def sync(self) -> SyncResult:
-        """Read followers and live media independently so one failed read does not stop the others."""
+        """Read followers and live media independently so one failed read does not stop the others.
+
+        Also records the own stories and posts that were made in the Instagram app.
+        """
         account = log_in(self._client, self._store)
         try:
             followers = self._client.follower_count()
@@ -44,9 +56,19 @@ class Collector:
         if followers is not None:
             self._store.save_followers(account.account_id, followers, now)
         day = datetime.fromtimestamp(now, UTC).date().isoformat()
-        live = self._store.live_posts(account.account_id, now)
+        stories, newest = self._read_stories(), self._read_newest_posts()
+        for post in [*(stories or []), *(newest.own if newest else [])]:
+            if post.is_live(now):
+                self._store.add_post(post)
+        listed = {
+            PostKind.STORY: None if stories is None else {story.media_id for story in stories},
+            PostKind.POST: None if newest is None else set(newest.totals),
+        }
+        live = [
+            post for post in self._store.live_posts(account.account_id, now) if not _is_gone(post, listed[post.kind])
+        ]
         synced = self._sync_stories([post for post in live if post.kind is PostKind.STORY], day)
-        matched_posts = self._sync_posts([post for post in live if post.kind is PostKind.POST], day)
+        matched_posts = self._sync_posts([post for post in live if post.kind is PostKind.POST], newest, day)
         self._sync_post_insights(matched_posts)
         synced += len(matched_posts)
         return SyncResult(synced, len(live) - synced, followers)
@@ -111,17 +133,27 @@ class Collector:
         for reply in replies:
             self._store.save_reply(reply)
 
-    def _sync_posts(self, posts: Sequence[Post], day: str) -> list[str]:
-        if not posts:
-            return []
+    def _read_stories(self) -> list[Post] | None:
         try:
-            totals = self._client.post_totals()
+            return self._client.stories()
+        except InstagramError as error:
+            # Not a failure of a story: the known ones are still updated, and a later sync can find the others.
+            AppLogger.warning("Stories from the app not searched", error=error)
+            return None
+
+    def _read_newest_posts(self) -> NewestPosts | None:
+        try:
+            return self._client.newest_posts()
         except InstagramError as error:
             AppLogger.warning("Posts not updated", error=error)
+            return None
+
+    def _sync_posts(self, posts: Sequence[Post], newest: NewestPosts | None, day: str) -> list[str]:
+        if newest is None:
             return []
         matched: list[str] = []
         for post in posts:
-            reading = totals.get(post.media_id)
+            reading = newest.totals.get(post.media_id)
             if reading is None:
                 AppLogger.warning("Post not found among the newest posts of the account", file=post.file_path)
                 continue

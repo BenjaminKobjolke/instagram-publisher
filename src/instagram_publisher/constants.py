@@ -39,7 +39,9 @@ POST_TRACK_SECONDS = 30 * 24 * 60 * 60
 # The third known type, a mention, is not a reply to a story.
 STORY_REPLY_TYPES = frozenset({"reply", "reaction"})
 REEL_SHARE_ITEM = "reel_share"
+MEDIA_TYPE_PHOTO = 1
 MEDIA_TYPE_VIDEO = 2
+MEDIA_TYPE_ALBUM = 8
 
 # Chats per inbox call and own posts per poll: one page each, to keep the number of requests low.
 INBOX_THREADS = 20

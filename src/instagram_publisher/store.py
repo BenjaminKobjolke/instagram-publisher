@@ -52,12 +52,22 @@ class PostStore:
         self._db.close()
 
     def add_post(self, post: Post) -> None:
+        """Record a post; a published file replaces what sync found of it, and not the other way round."""
         if post.account_id is None:
             raise ValueError("a new post needs the number of its account")
+        insert = f"INSERT INTO posts ({_POST_COLUMNS}) VALUES ({', '.join('?' * len(_POST_FIELDS))})"
         with self._db:
-            self._db.execute(
-                f"INSERT INTO posts ({_POST_COLUMNS}) VALUES ({', '.join('?' * len(_POST_FIELDS))})", astuple(post)
+            if post.from_app:
+                self._db.execute(f"{insert} ON CONFLICT (media_id) DO NOTHING", astuple(post))
+                return
+            # listen can find the post online before publish records it here.
+            completed = self._db.execute(
+                "UPDATE posts SET file_path = :file_path, sha256 = :sha256, posted_at = :posted_at, title = :title "
+                "WHERE media_id = :media_id AND account_id = :account_id AND sha256 = ''",
+                asdict(post),
             )
+            if not completed.rowcount:
+                self._db.execute(insert, astuple(post))
 
     @staticmethod
     def _post(row: Sequence[Any]) -> Post:
@@ -68,7 +78,7 @@ class PostStore:
         rows = self._db.execute(
             f"SELECT {_POST_COLUMNS} FROM posts WHERE account_id = ? ORDER BY posted_at, rowid", (account_id,)
         )
-        return [post for row in rows if (post := self._post(row)).posted_at > now - post.kind.lifetime_seconds]
+        return [post for row in rows if (post := self._post(row)).is_live(now)]
 
     def last_posted(self, account_id: str) -> dict[tuple[PostKind, str], int]:
         """Return when each file, identified by its hash, was last posted as each kind; expired posts count too."""
@@ -170,8 +180,10 @@ class PostStore:
         """Return engagement gains and the single follower snapshot per UTC day from since (YYYY-MM-DD) on."""
         # A gain is what exceeds the highest earlier value: Instagram can report a counter too low for a while,
         # and its recovery is no new activity. A gain is never below 0, so a loss cannot hide another post's gain.
+        # A post from the app can be found long after it was made. Its first reading is then only the starting point.
         rows = self._db.execute(
             "WITH gains AS (SELECT day, "
+            "sha256 <> '' OR day = date(posted_at, 'unixepoch') OR COUNT(*) OVER earlier > 0 AS counted, "
             "MAX(COALESCE(views, 0) - COALESCE(MAX(views) OVER earlier, 0), 0) AS views, "
             "MAX(likes - COALESCE(MAX(likes) OVER earlier, 0), 0) AS likes, "
             "MAX(replies - COALESCE(MAX(replies) OVER earlier, 0), 0) AS replies "
@@ -179,7 +191,8 @@ class PostStore:
             "WINDOW earlier AS (PARTITION BY media_id ORDER BY day "
             "ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING)), "
             # Limited only here: a peak from before since must still count as an earlier value.
-            "readings AS (SELECT day, views, likes, replies, NULL AS followers FROM gains WHERE day >= ?2 "
+            "readings AS (SELECT day, views * counted AS views, likes * counted AS likes, "
+            "replies * counted AS replies, NULL AS followers FROM gains WHERE day >= ?2 "
             "UNION ALL SELECT day, 0, 0, 0, followers FROM follower_counts WHERE account_id = ?1 AND day >= ?2) "
             "SELECT day, SUM(views), SUM(likes), SUM(replies), MAX(followers) FROM readings GROUP BY day ORDER BY day",
             (account_id, since),

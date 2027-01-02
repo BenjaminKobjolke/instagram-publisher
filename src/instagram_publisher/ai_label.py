@@ -1,7 +1,5 @@
 """Check that a posted Reel carries Instagram's AI label."""
 
-from pathlib import Path
-
 from aiograpi import Client
 from pydantic import BaseModel
 
@@ -43,7 +41,7 @@ async def _has_ai_label(api: Client, media_id: str) -> bool:
 
 def require_ai_label(client: InstagramClient, post: Post) -> None:
     """Raise when Instagram does not confirm the label, because it can ignore the field without an error."""
-    online = f"{Path(post.file_path).name} is online as media {post.media_id}"
+    online = f"{post.file_name} is online as media {post.media_id}"
     try:
         labeled = client.run(_has_ai_label(client.api, post.media_id))
     except InstagramError as error:

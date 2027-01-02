@@ -15,7 +15,7 @@ Not everything here has been seen with a real account yet, see [Not yet confirme
 | `publish <file or folder> --as <type>` | Until all files are posted | A login, then one upload per file, or one for a whole carousel | Session file, `accounts`, `posts` |
 | `publish <link> --as story`, `publish <link or file> --as repost` | Once | A login, then the details of the post and one share | Session file, `accounts`, `reposts` |
 | `sync-collections <path> [--limit N]` | One collection per run | A login, then the collection list, the selected collection's posts and missing media | Session file, collection folder with photos, videos and captions |
-| `sync` | Once, then submits once if configured | A login, the follower total, viewers and chats for stories, the newest own feed posts, and up to two feed post insight reads | Session file, `accounts`, `follower_counts`, `replies`, `totals`, `post_insights`, `post_insight_attempts` |
+| `sync` | Once, then submits once if configured | A login, the follower total, the live stories with their viewers and chats, the newest own feed posts, and up to two feed post insight reads | Session file, `accounts`, `posts`, `follower_counts`, `replies`, `totals`, `post_insights`, `post_insight_attempts` |
 | `listen` | Until Ctrl-C, submits every hour if configured | The same as `sync`, every 15 minutes | The same as `sync` |
 | `stats` | Once, then prints the account report | The same as `sync` | The same as `sync` |
 | `stats --offline` | Once | Nothing, reads the database only | Nothing |
@@ -25,9 +25,37 @@ Not everything here has been seen with a real account yet, see [Not yet confirme
 missing and upgrade earlier versions. See [Accounts and renames](#accounts-and-renames). Collection downloads use
 the session and the files in the destination.
 
-`sync` reads the media that this tool posted to the signed-in account and that are still live: stories for 24 hours, feed
-posts for 30 days. If no story is live, it does not read the chats. If no feed post is live, it does not read the posts.
-Every refresh reads the follower count once, even when neither kind of media is live.
+`sync` reads the media of the signed-in account that are still live: stories for 24 hours, feed posts for 30 days. If no
+story is live, it does not read the chats. Every refresh reads the follower count, the list of live stories and the 30
+newest posts once, because they also show what was posted in the Instagram app.
+
+### Posts made in the app
+
+`sync`, `listen` and online `stats` record stories, Reels, photos and carousels that were not posted with `publish`. From
+then on they are treated like published files: counters, replies, insights, `stats` and submission.
+
+| | Example |
+|---|---|
+| Name with a caption: its first 40 characters and the short code | `Sunset at the beach [DhHpkwuNMXD]` |
+| Name without a caption, and of every story | `App post (video) [DhHpkwuNMXD]`, `App story (photo) [DhHpkwuNMXD]` |
+| Path | `https://www.instagram.com/p/DhHpkwuNMXD/` |
+
+- A story is found while it is live, a feed post while it is among the 30 newest and at most 30 days old. It does not matter
+  whether `listen` was running when it was posted.
+- **The first reading is not always an increase.** It counts for its day only if the post was made on the same UTC day.
+  Otherwise it is only the starting point, so that a Reel from two weeks ago does not add all its views to today. The totals
+  of the post are complete.
+- **A deleted post is no failure.** When a post from the app is no longer listed, the log says
+  `Post from the app is no longer listed`, and its last numbers stay. The same happens when it leaves the 30 newest posts.
+- If the list of stories cannot be read, the log says `Stories from the app not searched`. Known stories are still updated.
+- `publish` and `listen` can run at the same time. Whichever records a post first, the path and hash of the file win.
+- Posts shared with `publish <link> --as story` are stories like any other, so they appear here too.
+- Posts by somebody else that name the account as a co-author are not recorded.
+- Posts from the app share the two insight reads per refresh with published files.
+- `publish` does not recognize a file that was posted in the app, because Instagram does not provide its hash.
+- **Reposts made in the app are not tracked**, see [Reposts made in the app](#reposts-made-in-the-app).
+
+### Results
 
 Both forms of `stats` show only posts linked to the confirmed account in `IG_USERNAME`, oldest first.
 The header shows the latest successful follower reading and its observation time in the local time zone.
@@ -201,10 +229,29 @@ uses the account that last confirmed the name in `IG_USERNAME`.
   separately. A story counts even after its 24 hours.
 - **There is no automatic retry.** After an error that says `It may be online anyway`, check in Instagram before you run
   the command again. The tool has not remembered that share.
-- **Shared posts have no statistics.** `stats` does not list them. If statistics-api is configured, `sync`, `listen` and
-  `submit` send what was reposted and when, without views, likes and replies. Posts shared to your story are not sent. See
+- **Reposts have no statistics.** `stats` does not list them. If statistics-api is configured, `sync`, `listen` and
+  `submit` send what was reposted and when, without views, likes and replies. See
   [STATISTICS_API.md](STATISTICS_API.md#what-is-sent).
+- **Posts shared to your story** appear as stories once `sync` finds them, see [Posts made in the app](#posts-made-in-the-app).
 - To undo a repost, use the app. `--again` does not replace the earlier one.
+
+### Reposts made in the app
+
+**Tracking them currently does not work and is not implemented.** The tool knows only reposts made with
+`publish --as repost`. One made with the Repost button in the app is missing in `stats`, in statistics-api and in the
+dashboard, and `publish --as repost` does not notice that the post was already reposted.
+
+The reason is that no confirmed way to list the own reposts is known. State of the search on 2027-01-02:
+
+- aiograpi 2.1.25 and instagrapi 3.2.26 can create a repost, but have no method that lists them.
+- The decompiled Android app has a Reposts tab, but its request was not traced.
+- One candidate was found and never tried: the [gallery-ai](https://github.com/CrimsonGlory/gallery-ai) fork of gallery-dl
+  reads the Reposts tab of the website with the GraphQL query `PolarisProfileRepostsTabContentRefetchQuery`, in
+  `user_reposts` in `gallery_dl/extractor/instagram.py`.
+
+Before it could be used, a test on a real account would have to show that the website accepts the session of this tool, and that
+the answer contains the time of the repost. The time of the original post must not be used instead. The ID of such a query
+can also change whenever Instagram updates its website.
 
 ## Downloading saved collections
 
@@ -305,14 +352,14 @@ a reading stay unknown. Renaming the account keeps these readings with its perma
   requests. Replies are missed when many other messages arrive between two rounds.
 - **Privacy:** the tool stores the text of story replies in the local database, but not who sent them. `stats` shows only
   replies that consist of emoji. Viewers and people who liked are only counted. Message texts are never logged.
-- **Feed posts** are read from the 30 newest posts of the account. An older one is reported as
-  `Post not found among the newest posts of the account` and keeps its last numbers.
+- **Feed posts** are read from the 30 newest posts of the account. An older published one is
+  reported as `Post not found among the newest posts of the account`, counts as failed and keeps its last numbers.
 
 ### Feed post insights
 
 Instagram provides per-post insights to professional accounts. The signed-in account must own the tracked Reel, photo
 or carousel, and Instagram may return only some measurements. Each `sync`, online `stats` or `listen` refresh saves the
-ordinary counters first. It then tries up to two separate insight reads for live, locally tracked posts found on the
+ordinary counters first. It then tries up to two separate insight reads for live, recorded posts found on the
 same page of 30 posts. Posts never tried come first, followed by those tried least recently, with newer posts first on
 ties. Each post can be tried once per hour, including failed attempts. The cooldown is saved in SQLite and carries over
 to the next command or restart. The request budget counts calls to aiograpi's insights method.
@@ -361,6 +408,7 @@ views, likes and replies separately. A number that drops and recovers is therefo
 - **A number that was once too high** hides later increases until the total passes it.
 - **Only the last reading of each day is kept.** A higher one earlier on the same day is forgotten.
 - **Unknown views** count as 0.
+- **Posts from the app** can start with a reading that is no increase, see [Posts made in the app](#posts-made-in-the-app).
 
 `stats` shows the newest row of each post. Rows stay in the database after a post is no longer live.
 
@@ -407,7 +455,7 @@ as an empty column. This happens completely or not at all, and posts, replies an
 version of the tool can no longer open the file afterwards, so copy it first if you may want to go back.
 
 Databases that already have account numbers gain any missing `reposts`, `follower_counts`, `post_insights` and
-`post_insight_attempts` tables in the same transaction, even on a dry run or offline report. Existing links remain valid.
+`post_insight_attempts` tables and the column `posts.title` in the same transaction, even on a dry run or offline report. Existing links remain valid. Here too, an earlier version can no longer open the file.
 
 The tool does not guess whose posts these are, because a name can change its owner. You link each name once:
 
@@ -461,7 +509,8 @@ The three collection operations are in `collection_client.py`, the check of the 
 | Repost | `media_note_create` |
 | Share a post to the story | `media_share_to_story`, which also makes the black background |
 | Views and likes of a story | `private_request("media/<id>/list_reel_media_viewer/")`, all pages, counting the viewers and their `has_liked` |
-| Views, likes and comments of feed posts | `user_medias_paginated_v1`, one page of 30 posts |
+| Feed posts with their views, likes and comments | `user_medias_paginated_v1`, one page of 30 posts |
+| Live stories | `user_stories_v1` |
 | Optional insights of a feed post | `insights_media`, using its numeric media ID |
 | Story replies | `direct_threads` and `direct_pending_inbox`, messages of the type `reel_share` |
 | List saved collections | `private_request("collections/list/")`, with pagination |
@@ -476,7 +525,7 @@ SQLite file at `DB_PATH`. The tool upgrades a database from its own earlier vers
 | Table | Columns | Key |
 |---|---|---|
 | `accounts` | `account_id`, `username` | `account_id` |
-| `posts` | `media_id`, `account`, `kind`, `file_path`, `sha256`, `posted_at`, `account_id` | `media_id` |
+| `posts` | `media_id`, `account`, `kind`, `file_path`, `sha256`, `posted_at`, `account_id`, `title` | `media_id` |
 | `replies` | `media_id`, `reply_id`, `text` | `media_id`, `reply_id` |
 | `totals` | `media_id`, `day`, `views`, `likes`, `replies` | `media_id`, `day` |
 | `reposts` | `account_id`, `kind`, `code`, `reposted_at` | `account_id`, `kind`, `code` |
@@ -490,6 +539,8 @@ SQLite file at `DB_PATH`. The tool upgrades a database from its own earlier vers
 - `account` is the name at the time of posting. It is only a label and does not change after a rename.
 - `kind` is `story`, or `post` for Reels, photos and carousels. For a carousel, `file_path` is the folder and `sha256`
   covers all images in order. `posted_at` is in Unix seconds, `day` is a UTC date such as `2026-12-25`.
+- For a post made in the app, `sha256` is empty, `file_path` is its link and `title` the name to show. `title` is empty for
+  published files.
 - `views` is empty when Instagram provides none.
 - `reposts` has one row per post, account and way of sharing, with the time of the last share. `kind` is `repost` or
   `story` there, `code` is the short code from the link, and `reposted_at` is in Unix seconds.
@@ -529,6 +580,9 @@ SQLite file at `DB_PATH`. The tool upgrades a database from its own earlier vers
 | `IG_USERNAME '…' has not been confirmed yet` | Run `start.bat login` once, for example after a rename |
 | `No posts are stored under '…'` | The name after `--from` is wrong. The message lists the names that can be linked. |
 | `Posts stored under '…' already belong to account …` | They are linked to another account, and nothing was changed. Check whether `IG_USERNAME` is the account that owns the posts. |
+| `Post from the app is no longer listed` | The post was deleted, or it left the 30 newest posts. Its last numbers stay. Nothing to do. |
+| `Stories from the app not searched` | The list of live stories could not be read. The next round tries again. If it stays, update aiograpi with `update.bat`. |
+| A repost made in the app is missing | Not supported, see [Reposts made in the app](#reposts-made-in-the-app) |
 | `not synced yet` in `stats` | Run `sync` while the post is live |
 | Story replies are missing | See [What the numbers mean](#what-the-numbers-mean). With `LOG_LEVEL=DEBUG`, `sync` logs the types of the messages it read, without their text. |
 
@@ -545,6 +599,7 @@ These points are assumptions in the code. No run with a real account has confirm
 - Both ways to share a post, and which posts Instagram lets an account share
 - The AI label of `--ai-label`: the fields for sending it, and that it can be read back right after the upload
 - Downloading saved collections with `sync-collections` has only been checked offline.
+- Finding posts that were made in the app, and that the list of live stories is complete
 
 ## Not supported
 
@@ -555,9 +610,9 @@ These points are assumptions in the code. No run with a real account has confirm
 - Downloading automatic collections such as “All posts”
 - Deleting local files when posts or collections are removed in Instagram
 - Stickers, links and mentions in stories, except the shared post of `publish <link> --as story`
-- Views, likes and replies of shared posts
+- Views, likes and replies of reposts
 - Text on a repost, another background or sticker position, undoing a repost, several links or files at once
-- Recognizing reposts that were made in the app
+- Tracking or recognizing reposts that were made in the app, see [Reposts made in the app](#reposts-made-in-the-app)
 - A proxy setting
 - Two-factor codes generated from a stored seed
 - Views of photo posts
@@ -570,7 +625,7 @@ All in `src/instagram_publisher/`: `cli.py` (command dispatch and output), `cli_
 `publisher.py` (posting), `ai_label.py` (check of the AI label), `reposter.py` (sharing existing posts),
 `collector.py` (`sync` and `listen`), `submitter.py` (`submit`),
 `collection_client.py` (saved collections and media requests), `collection_sync.py` (saving collection files),
-`instagram_client.py` (aiograpi), `story_viewers.py` (views and likes of a story),
+`instagram_client.py` (aiograpi), `own_media.py` (own stories and feed posts), `story_viewers.py` (views and likes of a story),
 `story_replies.py` (validation of replies),
 `store.py` (SQLite), `store_schema.py` (tables and upgrade),
 `account_history.py` (account numbers and `link-history`), `confirmed_login.py` (login that saves the account number),

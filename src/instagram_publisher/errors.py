@@ -14,7 +14,19 @@ from pydantic import ValidationError
 
 from instagram_publisher.constants import CHALLENGE_MESSAGE, ENV_IG_PASSWORD, LOGIN_COMMAND, MAX_ERROR_CHARS
 
-__all__ = ["AiLabelError", "AppError", "ConfigError", "InstagramError", "PublishError", "SubmitError", "describe_error"]
+__all__ = [
+    "MALFORMED_ANSWER",
+    "AiLabelError",
+    "AppError",
+    "ConfigError",
+    "InstagramError",
+    "PublishError",
+    "SubmitError",
+    "describe_error",
+]
+
+# What aiograpi raises when an answer does not have the shape it expects.
+MALFORMED_ANSWER = (LookupError, TypeError, AttributeError)
 
 # The first matching row wins; every other error is described by its type and text.
 ERROR_MESSAGES: tuple[tuple[tuple[type[Exception], ...], str], ...] = (

@@ -67,7 +67,7 @@ _WITH_FOLLOWERS = _WITH_REPOSTS + (
     )
     """,
 )
-_ALL_STATEMENTS = _WITH_FOLLOWERS + (
+_WITH_INSIGHTS = _WITH_FOLLOWERS + (
     """
     CREATE TABLE post_insights (
         media_id TEXT NOT NULL REFERENCES posts(media_id),
@@ -84,6 +84,8 @@ _ALL_STATEMENTS = _WITH_FOLLOWERS + (
     )
     """,
 )
+# posts.title is NULL for published files.
+_ALL_STATEMENTS = _WITH_INSIGHTS + ("ALTER TABLE posts ADD COLUMN title TEXT",)
 
 _Tables = dict[str, tuple[list[tuple[object, ...]], list[tuple[object, ...]]]]
 
@@ -106,7 +108,8 @@ def prepare_schema(db: sqlite3.Connection) -> None:
 def _missing_statements(db: sqlite3.Connection) -> tuple[str, ...]:
     tables = _tables(db)
     # The current version first, then the earlier ones, down to an empty database.
-    for done in (_ALL_STATEMENTS, _WITH_FOLLOWERS, _WITH_REPOSTS, _ACCOUNT_STATEMENTS, _LEGACY_STATEMENTS, ()):
+    stages = (_WITH_INSIGHTS, _WITH_FOLLOWERS, _WITH_REPOSTS, _ACCOUNT_STATEMENTS, _LEGACY_STATEMENTS, ())
+    for done in (_ALL_STATEMENTS, *stages):
         if tables == _tables_after(done):
             return _ALL_STATEMENTS[len(done) :]
     raise AppError("The database has an unknown schema; select a new DB_PATH.")

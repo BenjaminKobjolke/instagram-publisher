@@ -19,7 +19,7 @@ from instagram_publisher.models import InstagramRun, PostKind, Totals
 from instagram_publisher.settings import Settings
 from instagram_publisher.store import PostStore
 from instagram_publisher.submitter import Submitter
-from tests.helpers import NOW, TEST_ACCOUNT, UNLINK_POSTS, add_media, run_sql, saved_totals
+from tests.helpers import NOW, TEST_ACCOUNT, UNLINK_POSTS, add_media, newest, run_sql, saved_totals
 
 pytestmark = pytest.mark.usefixtures("clock")
 
@@ -210,7 +210,7 @@ def test_listen_submits_on_schedule_after_post_insights_fail(
 ) -> None:
     add_media(store, "11", PostKind.POST)
     clock.side_effect = lambda: NOW + waited[0]
-    client.post_totals.return_value = {"11": Totals(7, 5, 4)}
+    client.newest_posts.return_value = newest({"11": Totals(7, 5, 4)})
     client.post_insights.side_effect = InstagramError("private error text")
     client.login.side_effect = ["test_user"] * 5 + [KeyboardInterrupt]
     submitted_at: list[int] = []

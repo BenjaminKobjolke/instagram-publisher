@@ -11,7 +11,7 @@ from aiograpi.types import Media, Story, UserShort
 from instagram_publisher.app_logger import AppLogger
 from instagram_publisher.errors import InstagramError
 from instagram_publisher.instagram_client import InstagramClient
-from instagram_publisher.models import PostKind, Reply, RepostKind, StoryCounts, Totals, Upload
+from instagram_publisher.models import NewestPosts, PostKind, Reply, RepostKind, StoryCounts, Totals, Upload
 from tests.helpers import OTHER_USER_ID, make_account, make_media, make_thread, story_reply
 
 IMAGE = Path("a.jpg")
@@ -209,10 +209,13 @@ def test_unusable_story_viewers_become_an_instagram_error(
     ],
     ids=["video", "video-without-plays", "video-without-counters", "photo", "album"],
 )
-def test_post_totals(fields: dict[str, object], totals: Totals, client: InstagramClient, api: MagicMock) -> None:
-    api.user_id = 7
-    api.user_medias_paginated_v1.return_value = ([Media.model_construct(pk=123, like_count=5, **fields)], "next page")
-    assert client.post_totals() == {"123": totals}
+def test_newest_posts_reads_the_counters(
+    fields: dict[str, object], totals: Totals, client: InstagramClient, api: MagicMock
+) -> None:
+    client.login()
+    api.user_medias_paginated_v1.return_value = ([make_media(pk=123, like_count=5, **fields)], "next page")
+    # Somebody else's post on the page is updated when it is known, but never recorded.
+    assert client.newest_posts() == NewestPosts({"123": totals}, [])
     api.user_medias_paginated_v1.assert_awaited_once_with(7, 30)
 
 
@@ -254,7 +257,8 @@ def test_invalid_story_reply_is_skipped_and_logged_without_its_text(
 
 READS = [
     ("private_request", lambda client: client.story_counts("123")),
-    ("user_medias_paginated_v1", lambda client: client.post_totals()),
+    ("user_medias_paginated_v1", lambda client: client.newest_posts()),
+    ("user_stories_v1", lambda client: client.stories()),
     ("direct_threads", lambda client: client.story_replies()),
     ("direct_pending_inbox", lambda client: client.story_replies()),
 ]
@@ -264,6 +268,7 @@ READS = [
 def test_failed_reads_become_instagram_errors(
     method: str, read: Callable[[InstagramClient], object], client: InstagramClient, api: MagicMock
 ) -> None:
+    client.login()
     api.direct_threads.return_value = []
     getattr(api, method).side_effect = RateLimitError("x")
     with pytest.raises(InstagramError, match="Try again later"):

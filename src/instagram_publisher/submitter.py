@@ -2,7 +2,6 @@
 
 from datetime import UTC, datetime, timedelta
 from http.client import HTTPException
-from pathlib import Path
 
 from statistics_api_supplier import ApiSubmitError, StatisticsApiClient, SupplierConfig, fetched_at_now
 
@@ -31,7 +30,7 @@ def build_run(
         RunPost(
             media_id=entry.post.media_id,
             kind=entry.post.kind,
-            file_name=Path(entry.post.file_path).name,
+            file_name=entry.post.file_name,
             file_path=entry.post.file_path,
             posted_at=_utc(entry.post.posted_at).isoformat(),
             views=entry.totals.views,
@@ -59,12 +58,13 @@ def build_run(
         if is_recent(repost.reposted_at)
     ]
     counts = {day.date: day for day in store.daily_counts(account_id, window_start.isoformat())}
-    first_post = _utc(stats[0].post.posted_at).date() if stats else None
+    # Nobody read the numbers before a post from the app was found, so its age says nothing about those days.
+    first_post = next((_utc(entry.post.posted_at).date() for entry in stats if not entry.post.from_app), None)
     daily: list[RunDay] = []
     for offset in range(SUBMIT_DAYS):
         day = window_start + timedelta(days=offset)
         key = day.isoformat()
-        # Keep gaps after the first post or reading. Zero gains can correct a previously submitted like.
+        # Keep gaps after the first published post or reading. Zero gains can correct a previously submitted like.
         if daily or key in counts or (first_post and day >= first_post):
             daily.append(counts.get(key, RunDay(key, 0, 0, 0)))
     return InstagramRun(fetched_at, posts, daily)

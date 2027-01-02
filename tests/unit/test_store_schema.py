@@ -76,6 +76,7 @@ def follower_db(linked_db: Path) -> Path:
         store.save_repost(Repost("7", RepostKind.REPOST, "code", 123))
     for table in INSIGHT_TABLES:
         run_sql(linked_db, f"DROP TABLE IF EXISTS {table};")
+    run_sql(linked_db, "ALTER TABLE posts DROP COLUMN title;")
     return linked_db
 
 
@@ -117,6 +118,17 @@ def test_upgrade_from_follower_schema_preserves_history(follower_db: Path) -> No
         assert columns(follower_db, table)
         assert query(follower_db, f"SELECT * FROM {table}") == []
     assert query(follower_db, "PRAGMA foreign_key_check") == []
+
+
+def test_upgrade_from_insight_schema_adds_empty_titles_and_keeps_all_rows(linked_db: Path) -> None:
+    open_and_close(linked_db)
+    run_sql(linked_db, "ALTER TABLE posts DROP COLUMN title;")
+    run_sql(linked_db, "INSERT INTO post_insights VALUES ('AAA', '2026-01-02', '2026-01-02T00:00:00Z', '{}');")
+    queries = (*LEGACY_QUERIES, "SELECT media_id, account_id FROM posts", "SELECT * FROM post_insights")
+    before = [query(linked_db, sql) for sql in queries]
+    open_and_close(linked_db)
+    assert [query(linked_db, sql) for sql in queries] == before
+    assert query(linked_db, "SELECT DISTINCT title FROM posts") == [(None,)]
 
 
 def test_failed_insight_migration_rolls_back_both_tables(follower_db: Path) -> None:

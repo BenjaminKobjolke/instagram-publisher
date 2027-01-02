@@ -135,10 +135,23 @@ class Post:
     media_id: str
     account: str  # the name at the time of the post
     kind: PostKind
-    file_path: str
-    sha256: str
+    file_path: str  # the link when the post was made in the Instagram app
+    sha256: str  # empty when the post was made in the Instagram app
     posted_at: int
     account_id: str | None  # None only for old posts: nobody has confirmed yet whose they are
+    title: str | None = None  # stands for the file name when the post was made in the Instagram app
+
+    @property
+    def from_app(self) -> bool:
+        return not self.sha256
+
+    @property
+    def file_name(self) -> str:
+        # A title can contain slashes, which are no folders.
+        return self.title or Path(self.file_path).name
+
+    def is_live(self, now: int) -> bool:
+        return self.posted_at > now - self.kind.lifetime_seconds
 
 
 @dataclass(frozen=True)
@@ -184,6 +197,14 @@ class Totals:
     views: int | None
     likes: int
     replies: int
+
+
+@dataclass(frozen=True)
+class NewestPosts:
+    """The newest posts in the feed of the account."""
+
+    totals: dict[str, Totals]  # by media id, also of posts by a co-author
+    own: list[Post]
 
 
 @dataclass(frozen=True)

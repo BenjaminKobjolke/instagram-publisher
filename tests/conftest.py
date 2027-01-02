@@ -28,6 +28,7 @@ from tests.helpers import (
     TEST_ACCOUNT,
     TEST_USER_ID,
     make_account,
+    newest,
     open_store,
     run_sql,
     write_download,
@@ -135,7 +136,8 @@ def client() -> MagicMock:
     mock.post.side_effect = lambda upload: f"ID-{upload.kind.value}-{upload.path.name}"
     mock.story_replies.return_value = []
     mock.story_counts.return_value = StoryCounts(views=3, likes=1)
-    mock.post_totals.return_value = {}
+    mock.stories.return_value = []
+    mock.newest_posts.return_value = newest({})
     mock.post_insights.return_value = None
     return mock
 
@@ -149,6 +151,8 @@ def cli_client() -> Iterator[MagicMock]:
     opened.login.return_value = TEST_ACCOUNT.username
     opened.verified_account = TEST_ACCOUNT
     opened.follower_count.return_value = 1284
+    opened.stories.return_value = []
+    opened.newest_posts.return_value = newest({})
     opened.post_insights.return_value = None
     with patch("instagram_publisher.cli.InstagramClient", autospec=True, return_value=opened):
         yield opened

@@ -15,7 +15,7 @@ from instagram_publisher.models import PostKind, Repost, RepostKind, Totals
 from instagram_publisher.post_insights import PostInsights
 from instagram_publisher.store import PostStore
 from instagram_publisher.submitter import build_run
-from tests.helpers import NOW, OTHER_ACCOUNT, TEST_ACCOUNT, make_post, open_store
+from tests.helpers import NOW, OTHER_ACCOUNT, TEST_ACCOUNT, make_post, newest, open_store
 
 OBSERVED_AT = "2027-01-15T07:59:45.123456Z"
 FETCHED_AT = "2027-01-15T09:00:00+00:00"
@@ -74,7 +74,7 @@ def test_cli_submission_honors_the_insights_setting(
         store.save_totals("1", TODAY, TOTALS)
         store.insights.save("1", READING)
 
-    cli_client.post_totals.return_value = {"1": TOTALS}
+    cli_client.newest_posts.return_value = newest({"1": TOTALS})
     with (
         patch.object(StatisticsApiClient, "submit_run", autospec=True) as sent,
         patch.object(time, "sleep", autospec=True, side_effect=KeyboardInterrupt),
